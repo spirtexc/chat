@@ -5,12 +5,33 @@ export default function MessageBubble({ message, isOwn, senderName }) {
     return new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }, [message.timestamp]);
 
+  const handleDownload = (e) => {
+    e.stopPropagation(); // Prevent bubbling if needed
+    // The link already handles download via header, but we can do extra logic here if needed
+  };
+
   return (
     <div className={`message-row ${isOwn ? 'own' : 'other'}`}>
       <div className="message-content">
         {!isOwn && <div className="sender-name">{senderName || message.senderId}</div>}
         <div className="bubble">
-          {message.content}
+          {message.fileId ? (
+            <div className="file-attachment">
+              <div className="file-icon">📄</div>
+              <div className="file-details">
+                <div className="file-name">{message.fileName || "Unknown File"}</div>
+                <div className="file-size">{message.fileSize ? (message.fileSize / 1024).toFixed(1) + ' KB' : ''}</div>
+                <a
+                  href={`/api/files/${message.fileId}`}
+                  download
+                  className="download-link"
+                  onClick={handleDownload}
+                >
+                  Download
+                </a>
+              </div>
+            </div>
+          ) : message.content}
         </div>
         <div className="timestamp">{time}</div>
       </div>
@@ -64,6 +85,40 @@ export default function MessageBubble({ message, isOwn, senderName }) {
 
         .other .bubble {
           border-bottom-left-radius: 4px;
+        }
+
+        .file-attachment {
+            display: flex;
+            align-items: center;
+            gap: 0.8rem;
+        }
+
+        .file-icon {
+            font-size: 2rem;
+        }
+
+        .file-details {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .file-name {
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+
+        .file-size {
+            font-size: 0.75rem;
+            opacity: 0.8;
+            margin-bottom: 0.2rem;
+        }
+
+        .download-link {
+            font-size: 0.8rem;
+            color: inherit;
+            text-decoration: underline;
+            opacity: 0.9;
+            cursor: pointer;
         }
 
         .timestamp {

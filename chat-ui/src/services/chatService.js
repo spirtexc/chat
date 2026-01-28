@@ -77,8 +77,8 @@ export const chatService = {
         return await res.json();
     },
 
-    sendMessage: (senderId, targetId, targetType, content) => {
+    sendMessage: (senderId, targetId, targetType, content, fileId) => {
         if (!socket) chatService.connect();
-        socket.emit('message:send', { senderId, targetId, targetType, content });
+        socket.emit('message:send', { senderId, targetId, targetType, content, fileId });
     }
 };

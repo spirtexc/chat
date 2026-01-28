@@ -1,9 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import MessageBubble from './MessageBubble';
 import ChatInput from './ChatInput';
+import { uploadService } from '../services/uploadService';
 
 export default function ChatWindow({ activeChat, messages, currentUser, usernamesMap, onSendMessage, onAddMember, onViewMembers }) {
   const messagesEndRef = useRef(null);
+  const [uploadProgress, setUploadProgress] = useState(null); // { fileName, percent }
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -11,7 +13,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [messages, uploadProgress]);
 
   if (!activeChat) {
     return (
@@ -20,6 +22,37 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
       </div>
     );
   }
+
+  const handleFileUpload = async (file) => {
+    if (!file) return;
+
+    // Start Upload
+    setUploadProgress({ fileName: file.name, percent: 0 });
+
+    try {
+      const { fileId, alreadyExists } = await uploadService.uploadFile(
+        file,
+        currentUser.userId,
+        (percent) => setUploadProgress({ fileName: file.name, percent })
+      );
+
+      // Upload complete
+      setUploadProgress(null);
+
+      // Auto-send message with file
+      // We'll send a generic text or empty text? Backend should handle empty text if fileId exists?
+      // Check server.js: it prints payload content. If content is empty, might look weird.
+      // Let's send a system-like message or just the filename as text if user didn't type anything.
+      // Actually ChatInput treats them separate. 
+      // Let's just send the fileId with "Sent a file: name" as text for fallback compatibility.
+      onSendMessage("", fileId); // Send empty text, but with fileId
+
+    } catch (error) {
+      console.error("Upload failed", error);
+      alert("Upload failed: " + error.message);
+      setUploadProgress(null);
+    }
+  };
 
   return (
     <div className="chat-window">
@@ -49,10 +82,27 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
             senderName={usernamesMap[msg.senderId]}
           />
         ))}
+
+        {uploadProgress && (
+          <div className="upload-progress-bubble">
+            <div className="progress-info">
+              <span>📎 Uploading {uploadProgress.fileName}...</span>
+              <span>{uploadProgress.percent}%</span>
+            </div>
+            <div className="progress-bar-bg">
+              <div className="progress-bar-fill" style={{ width: `${uploadProgress.percent}%` }}></div>
+            </div>
+          </div>
+        )}
+
         <div ref={messagesEndRef} />
       </div>
 
-      <ChatInput onSendMessage={onSendMessage} disabled={false} />
+      <ChatInput
+        onSendMessage={onSendMessage}
+        onFileUpload={handleFileUpload}
+        disabled={!!uploadProgress} // Disable input while uploading
+      />
 
       <style jsx="true">{`
         .chat-window {
@@ -139,6 +189,36 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
           display: flex;
           flex-direction: column;
           gap: 0.5rem;
+        }
+
+        .upload-progress-bubble {
+            align-self: flex-end;
+            width: 250px;
+            background: var(--bg-secondary);
+            padding: 0.8rem;
+            border-radius: 8px;
+            font-size: 0.8rem;
+            border: 1px solid var(--bg-tertiary);
+        }
+
+        .progress-info {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 0.4rem;
+            color: var(--text-primary);
+        }
+
+        .progress-bar-bg {
+            height: 6px;
+            background: var(--bg-tertiary);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+
+        .progress-bar-fill {
+            height: 100%;
+            background: var(--accent-color);
+            transition: width 0.2s;
         }
       `}</style>
     </div>

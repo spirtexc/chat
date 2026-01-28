@@ -152,9 +152,9 @@ function App() {
     setIsSidebarOpen(false); // Close sidebar on mobile after selection
   };
 
-  const handleSendMessage = (text) => {
+  const handleSendMessage = (text, fileId) => {
     if (!activeChat || !session) return;
-    chatService.sendMessage(session.userId, activeChat.id, activeChat.type, text);
+    chatService.sendMessage(session.userId, activeChat.id, activeChat.type, text, fileId);
     // Optimistic update or wait for socket? 
     // Socket will come back fast. Let's wait for socket for simplicity or optimistic.
     // For now, let's trust socket.

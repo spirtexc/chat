@@ -2,6 +2,9 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
@@ -15,12 +18,20 @@ const io = new Server(server, {
 app.use(cors({ origin: true }));
 app.use(express.json());
 
+// --- Storage Setup ---
+const UPLOAD_DIR = path.join(__dirname, 'uploads');
+const TEMP_DIR = path.join(__dirname, 'temp_uploads');
+
+if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR);
+if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR);
+
 // --- In-Memory Database ---
 const DB = {
     users: {}, // { username: { userId, username, passwordHash, lastLogin, registerDate } }
     messages: [], // Array of message objects
     groups: [], // Array of group objects
-    // Helper to map userId -> socketId if needed, or just broadcast
+    files: {}, // { fileId: { id, hash, originalName, size, mimeType, path, createdBy, createdAt } }
+    uploads: {}, // { uploadId: { id, fileId, chunksReceived, totalSize, tempPath, hash, originalName, mimeType } }
 };
 
 // --- Utils ---
@@ -86,19 +97,7 @@ app.get('/api/chats', (req, res) => {
     // 2. Groups (where user is member)
     const userGroups = DB.groups.filter(g => g.members.includes(userId));
 
-    // 3. Private (derived from messages or explicit contacts?)
-    // For simplicity in this mock-backend, we'll scan messages to find people we talked to,
-    // OR we can implement a "create private chat" that explicitly stores it.
-    // The frontend requested "createPrivateChat" - let's store "open chats" in memory per user if we can,
-    // but better to stick to stateless if possible? 
-    // Let's rely on the frontend sending us who they want to talk to, OR return a list of "Recent Contacts".
-    // For now, let's just return groups and public. The frontend handles "opening" a private chat via ID.
-    // BUT the frontend expects a list. 
-    // Let's add a "contacts" array to DB.users? No, strict spec "Do not invent missing logic".
-    // Re-reading spec: "User clicks + ... Selects Private ... inputs ID".
-    // It doesn't explicitly say "List all private chats". But the sidebar has a list.
-    // We'll infer private chats from the Message History for now.
-
+    // 3. Private
     const distinctTalkers = new Set();
     DB.messages.filter(m => m.targetType === 'private' && (m.senderId === userId || m.targetId === userId))
         .forEach(m => {
@@ -211,6 +210,139 @@ app.get('/api/users/names', (req, res) => {
     res.json(map);
 });
 
+// --- File Upload Routes ---
+
+// 1. Init Upload
+app.post('/api/upload/init', (req, res) => {
+    const { filename, size, mime, hash, userId } = req.body;
+
+    // De-duplication check
+    const existingFile = Object.values(DB.files).find(f => f.hash === hash && f.size === size);
+    if (existingFile) {
+        console.log(`[UPLOAD] Deduplication match: ${existingFile.id}`);
+        return res.json({ fileId: existingFile.id, exists: true });
+    }
+
+    const uploadId = generateId('upload');
+    const tempDir = path.join(TEMP_DIR, uploadId);
+
+    if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir);
+
+    DB.uploads[uploadId] = {
+        id: uploadId,
+        chunksReceived: [],
+        totalSize: size,
+        tempDir,
+        hash,
+        originalName: filename,
+        mimeType: mime,
+        userId
+    };
+
+    console.log(`[UPLOAD] Init: ${filename} (${size} bytes) -> ID: ${uploadId}`);
+    res.json({ uploadId, exists: false });
+});
+
+// 2. Chunk Upload
+app.post('/api/upload/chunk', (req, res) => {
+    const { uploadId, chunkIndex } = req.query;
+    const uploadSession = DB.uploads[uploadId];
+
+    if (!uploadSession) return res.status(404).json({ error: "Upload session not found" });
+
+    const chunkPath = path.join(uploadSession.tempDir, `chunk_${chunkIndex}`);
+    const writeStream = fs.createWriteStream(chunkPath);
+
+    req.pipe(writeStream);
+
+    writeStream.on('finish', () => {
+        uploadSession.chunksReceived.push(parseInt(chunkIndex));
+        res.json({ success: true });
+    });
+
+    writeStream.on('error', (err) => {
+        console.error("Chunk write error:", err);
+        res.status(500).json({ error: "Failed to write chunk" });
+    });
+});
+
+// 3. Complete Upload
+app.post('/api/upload/complete', async (req, res) => {
+    const { uploadId } = req.body;
+    const session = DB.uploads[uploadId];
+
+    if (!session) return res.status(404).json({ error: "Session not found" });
+
+    // Verify all chunks might be complex if we don't know total chunks, 
+    // but frontend says "complete", so we trust and try to merge.
+
+    const fileId = generateId('file');
+    const finalPath = path.join(UPLOAD_DIR, fileId + path.extname(session.originalName));
+    const writeStream = fs.createWriteStream(finalPath);
+
+    // Sort chunks to be safe
+    const chunks = fs.readdirSync(session.tempDir)
+        .filter(f => f.startsWith('chunk_'))
+        .sort((a, b) => parseInt(a.split('_')[1]) - parseInt(b.split('_')[1]));
+
+    for (const chunk of chunks) {
+        const chunkData = fs.readFileSync(path.join(session.tempDir, chunk));
+        writeStream.write(chunkData);
+    }
+    writeStream.end();
+
+    writeStream.on('finish', () => {
+        // In real prod: Verify Hash here
+
+        // Cleanup temp with a delay to avoid EBUSY on Windows
+        setTimeout(() => {
+            try {
+                if (fs.existsSync(session.tempDir)) {
+                    fs.rmSync(session.tempDir, { recursive: true, force: true });
+                }
+            } catch (err) {
+                console.error(`[UPLOAD] Cleanup error for ${uploadId}:`, err.message);
+                // Optional: Retry once after longer delay?
+            }
+        }, 1000); // Wait 1 second for file locks to release
+
+        delete DB.uploads[uploadId];
+
+        // Store metadata
+        const fileRecord = {
+            id: fileId,
+            hash: session.hash,
+            originalName: session.originalName,
+            size: session.totalSize,
+            mimeType: session.mimeType,
+            path: finalPath,
+            createdBy: session.userId,
+            createdAt: Date.now()
+        };
+        DB.files[fileId] = fileRecord;
+
+        console.log(`[UPLOAD] Complete: ${fileId} saved to ${finalPath}`);
+        res.json({ fileId, success: true });
+    });
+});
+
+// 4. Get File
+app.get('/api/files/:fileId', (req, res) => {
+    const { fileId } = req.params;
+    const file = DB.files[fileId];
+
+    if (!file) return res.status(404).json({ error: "File not found" });
+
+    if (!fs.existsSync(file.path)) {
+        return res.status(404).json({ error: "Physical file missing" });
+    }
+
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.originalName}"`);
+    fs.createReadStream(file.path).pipe(res);
+});
+
+
 // Get Messages
 app.get('/api/messages', (req, res) => {
     const { targetId, targetType, userId } = req.query;
@@ -230,7 +362,23 @@ app.get('/api/messages', (req, res) => {
         msgs = DB.messages.filter(m => m.targetId === targetId && m.targetType === targetType);
     }
 
-    res.json(msgs);
+    // Enhance messages with file info if needed, or just send fileId. 
+    // Frontend can fetch file metadata if needed, but for now we just send what we have.
+    // If we want to show filename in chat without fetching, we might settle for fileId 
+    // and let frontend fetch /files/:id (which downloads) OR add a /api/files/:id/meta endpoint?
+    // For simplicity, let's inject a little metadata if fileId exists.
+    const enrichedMsgs = msgs.map(m => {
+        if (m.fileId && DB.files[m.fileId]) {
+            return {
+                ...m,
+                fileName: DB.files[m.fileId].originalName,
+                fileSize: DB.files[m.fileId].size
+            };
+        }
+        return m;
+    });
+
+    res.json(enrichedMsgs);
 });
 
 
@@ -239,30 +387,28 @@ io.on('connection', (socket) => {
     console.log('User connected:', socket.id);
 
     socket.on('message:send', (msg) => {
-        // msg: { senderId, targetType, targetId, content }
+        // msg: { senderId, targetType, targetId, content, fileId }
         const fullMsg = {
             ...msg,
             id: generateId('msg'),
             timestamp: Date.now()
         };
 
+        // If fileId is present, ensure it's valid?
+        if (msg.fileId && !DB.files[msg.fileId]) {
+            console.warn(`[MSG] Warning: Message references missing file ${msg.fileId}`);
+        }
+
         DB.messages.push(fullMsg);
 
-        console.log(`[MSG] ${msg.senderId} -> ${msg.targetType}:${msg.targetId} | Payload: "${msg.content.substring(0, 30)}${msg.content.length > 30 ? '...' : ''}"`);
+        console.log(`[MSG] ${msg.senderId} -> ${msg.targetType}:${msg.targetId} | Content: "${msg.content}" | File: ${msg.fileId || 'None'}`);
 
-        // Broadcast to everyone (simplest for now, client filters)
-        // OR use Rooms.
-        // Public -> everyone
-        // Group -> Room 'group_id'
-        // Private -> Room 'user_id'
+        // Inject file meta for broadcast
+        if (fullMsg.fileId && DB.files[fullMsg.fileId]) {
+            fullMsg.fileName = DB.files[fullMsg.fileId].originalName;
+            fullMsg.fileSize = DB.files[fullMsg.fileId].size;
+        }
 
-        // Let's just emit 'message:new' to everyone and let frontend filter for simplicity/speed 
-        // unless performance is concern.
-        // Actually, for Private chat security, we should emit only to relevant parties.
-        // But spec: "Private chat MUST reference userId".
-        // Let's do simple broadcast for Public/Group, target for Private?
-        // For now: Broadcast ALL. Frontend filters.
-        // Improvement: Join rooms.
         io.emit('message:new', fullMsg);
     });
 
@@ -275,3 +421,4 @@ const PORT = 3000;
 server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
+
