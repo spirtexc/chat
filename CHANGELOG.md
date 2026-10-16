@@ -4,6 +4,6 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
-- Refreshed the handoff's observed runtime and Git state, noted the missing historical metadata-backup path, and documented exact per-user/global outstanding-upload quotas in the API guide. Commit: `d5ee9ab`.
+- Refreshed the handoff's observed runtime and Git state, noted the missing historical metadata-backup path, clarified remote tracking without a volatile ahead count, and documented exact per-user/global outstanding-upload quotas in the API guide. Commits: `d5ee9ab`, `e34b9ee`.
 - Replaced the default project entry point with a complete guide covering setup, product status, architecture, APIs/events, security blockers, operations, handoff, and the documentation-maintenance standard. Commit: `8545810`.
 - Hardened chat-server authorization, session handling, and upload integrity/resource controls; stale cleanup now preserves active chunk writes, rejects late chunks, and expires uploads at a hard maximum lifetime. Added security integration coverage. Commit: `5f79b71`.
