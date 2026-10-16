@@ -1,0 +1,52 @@
+# Agent instructions for this project
+
+## How the user requests work
+
+The user can describe a feature in normal language in chat or add it to `FEATURE_REQUESTS.md`. They do not need to specify files, code, or implementation. Inspect the existing project and requirements before proposing a solution; preserve existing behavior unless the user asked to change it.
+
+### Clarify before implementation
+
+1. Add/update the request in `FEATURE_REQUESTS.md` and set its status to **Questions** when any important part of the behavior is unclear.
+2. Put focused questions directly under that idea. Ask about expected user-visible behavior, inputs/results, important edge cases, permissions, and failure behavior as relevant. Do not make the user answer irrelevant implementation details.
+3. After each answer, update the request and ask another round if material uncertainty remains. **Do not start implementation while material questions remain unanswered.** Keep the request in Questions and wait.
+4. When behavior is clear, write a short behavior summary and acceptance criteria under the request. Only then set **Ready** and proceed. If the user has already fully specified the behavior, do not ask questions just for ceremony.
+
+## Progress states
+
+Use one of these states for each active request and keep it current:
+
+- **Idea** — captured, not yet clarified.
+- **Questions** — agent has asked questions and is waiting for answers; list them under the request.
+- **Ready** — behavior and acceptance criteria are clear; implementation may begin.
+- **In progress** — implementation is underway.
+- **Blocked** — state the concrete blocker and what would unblock it.
+- **Needs your verification** — implementation is complete; tell the user what to review and how.
+- **Ready for daily release** — user verification is complete (or the user explicitly waived it) and the change is eligible for the day's release.
+- **Done** — the work has been released, or the user asked for local-only work and it is complete.
+
+Do not say a change is committed, pushed, or released without a real Git commit, push, or release reference. Report what was changed and any checks actually performed; do not claim checks that were not run.
+
+## Local Git, changelog, and GitHub Releases
+
+- Keep the user's request and status in `FEATURE_REQUESTS.md`; write completed user-facing changes in `CHANGELOG.md` with the relevant short Git commit hash.
+- Make a local Git commit for a completed, reviewable unit of work when the repository is a valid Git checkout. Put its actual short hash in the changelog. Never invent a hash.
+- Batch eligible work into **one GitHub Release per day**, only on days with changes. The release notes summarize that day's changes and cite the commit hashes. Do not create empty daily releases.
+- Keep work local and report **Blocked** if repository metadata, remotes, or GitHub authentication do not support the requested operation. Do not repair/reinitialize `.git`, change remotes, or discard history as a workaround; explain the exact blocker. Do not imply local commits automatically publish the site.
+- Update feature status and changelog with the real outcome. If work is awaiting user verification, do not mark it released or Done.
+
+## Project facts
+
+- `chat-ui/` is a React 19 + Vite frontend; `chat-server/` is a CommonJS Express 5 + Socket.IO server.
+- The server currently listens on `127.0.0.1:3000`; Vite proxies API and WebSocket traffic to it.
+- Current implementation and known gaps are described in `docs/PRODUCT.md`, `docs/API.md`, and `docs/SECURITY.md`. Treat source code as evidence of current behavior and label desired behavior separately.
+- Do not expose this prototype publicly or use it for sensitive data until the security blockers are resolved.
+
+## Documentation standard
+
+- Treat the checked-out source as evidence of current behavior. Clearly separate intended behavior, current implementation, and anything not verified; never describe a planned or partial feature as complete.
+- Keep the project guide accurate whenever code, configuration, interfaces, security posture, or operating procedures change. Update every affected document in the same work unit.
+- Put the concise entry point and local quick-start in `README.md`. Put detailed behavior and status in `docs/PRODUCT.md`, component/data flow in `docs/ARCHITECTURE.md`, HTTP and Socket.IO contracts in `docs/API.md`, security findings and launch blockers in `docs/SECURITY.md`, and run/deploy/troubleshooting instructions in `docs/OPERATIONS.md`. Use `HANDOFF.md` only for time-sensitive current environment and continuation notes.
+- Link each new guide from the README or the relevant existing guide; avoid duplicate competing instructions. Use relative Markdown links for repository documents and code paths.
+- For behavior or interface claims, identify the relevant source file/route/event where useful. Record verification commands and outcomes only when actually run; state what remains unverified.
+- Keep docs navigable: descriptive headings, concise paragraphs, tables for status or endpoint inventories, and explicit dates only for snapshots that can go stale. Update the snapshot date when refreshing a status snapshot.
+- Before finishing documentation work, cross-check every command, route, event, environment variable, security claim, and linked path against the current source/configuration. Do not add tests or claim runtime verification unless they were requested and performed.
