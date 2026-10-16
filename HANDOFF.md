@@ -14,17 +14,16 @@ A prototype React/Vite chat UI and Node/Express + Socket.IO server. The UI suppo
 - `chat.zip` remains at `/home/spi/chat.zip`.
 - The earlier `/home/spi/chat` contents were moved to XDG Trash before this archive was extracted: `/home/spi/.local/share/Trash/files/chat`.
 - GitHub remote: `https://github.com/spirtexc/chat.git`.
-- Git was reconnected by restoring missing `.git/HEAD` and `.git/config` and adding the remote object pack. Current branch: `ChatFile` at `cb14eb3`, tracking `origin/ChatFile`; `origin/ChatFile+Host` points to the same commit, and `main` is `a7c618f`.
-- Working tree has many uncommitted local app/config changes and new documentation. It differs from both GitHub branches; inspect and preserve those changes before staging/pushing. No commit or release was created as part of reconnection.
-- A pre-repair Git metadata backup is at `/tmp/chat-git-metadata-backup-20261016`. `git fsck` reports dangling commits with missing trees outside the fetched branch history; do not garbage-collect them until local history is reviewed.
+- Git was reconnected after metadata repair. At this update, branch `ChatFile` is at `4f8156c`, four commits ahead of `origin/ChatFile` (`cb14eb3`); `origin/ChatFile+Host` also points to `cb14eb3`, and `main` / `origin/main` are at `a7c618f`.
+- The working tree has uncommitted changes to `FEATURE_REQUESTS.md`, package manifests/lockfiles, and UI files. The project-guide commits are already in local history. Inspect and preserve the existing changes before staging or pushing; this handoff update does not include them.
+- The previously recorded `/tmp/chat-git-metadata-backup-20261016` path is not present now. Earlier `git fsck` output reportedly included dangling commits with missing trees outside fetched branch history; that finding has not been rechecked. Do not garbage-collect unreachable objects until local history is reviewed.
 
 ## Runtime
 
-Currently running locally:
+Observed on 2026-10-16:
 
-- API: `127.0.0.1:3000`
-- Vite UI: `127.0.0.1:5173`
-- Tailscale Serve: `https://spi.tail380dbe.ts.net:8443/` → `http://127.0.0.1:5173` (tailnet-only). Port 443 already had another Serve mapping, which was preserved.
+- No backend or Vite development process was found running.
+- Tailscale Serve remains configured: `https://spi.tail380dbe.ts.net:8443/` → `http://127.0.0.1:5173` (tailnet-only). The URL will not serve the app unless the Vite and backend processes are running. Port 443 has a separate Serve mapping; preserve it.
 
 The server's bind address in `chat-server/server.js` was changed from `0.0.0.0` to `127.0.0.1` so the backend is not directly exposed on LAN interfaces. Vite was launched with an exact allowed-host environment entry for the Tailscale hostname.
 
