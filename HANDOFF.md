@@ -14,7 +14,7 @@ A prototype React/Vite chat UI and Node/Express + Socket.IO server. The UI suppo
 - `chat.zip` remains at `/home/spi/chat.zip`.
 - The earlier `/home/spi/chat` contents were moved to XDG Trash before this archive was extracted: `/home/spi/.local/share/Trash/files/chat`.
 - GitHub remote: `https://github.com/spirtexc/chat.git`.
-- Git was reconnected after metadata repair. At this update, branch `ChatFile` is at `4f8156c`, four commits ahead of `origin/ChatFile` (`cb14eb3`); `origin/ChatFile+Host` also points to `cb14eb3`, and `main` / `origin/main` are at `a7c618f`.
+- Git was reconnected after metadata repair. The working branch is `ChatFile`; the last observed remote refs were `origin/ChatFile` and `origin/ChatFile+Host` at `cb14eb3`, and `main` / `origin/main` at `a7c618f`. Local guide and documentation commits have not been pushed; inspect current refs before publishing.
 - The working tree has uncommitted changes to `FEATURE_REQUESTS.md`, package manifests/lockfiles, and UI files. The project-guide commits are already in local history. Inspect and preserve the existing changes before staging or pushing; this handoff update does not include them.
 - The previously recorded `/tmp/chat-git-metadata-backup-20261016` path is not present now. Earlier `git fsck` output reportedly included dangling commits with missing trees outside fetched branch history; that finding has not been rechecked. Do not garbage-collect unreachable objects until local history is reviewed.
 
