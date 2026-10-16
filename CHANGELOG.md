@@ -1,0 +1,7 @@
+# Changelog
+
+User-facing changes are listed newest first. Every completed entry should cite the real local Git commit hash; daily GitHub Release notes should cite the same hashes. Do not add guessed or placeholder hashes. Until this directory is a valid Git checkout, entries cannot receive trustworthy commit references.
+
+## Unreleased
+
+- Hardened chat-server authorization, session handling, and upload integrity/resource controls; stale cleanup now preserves active chunk writes, rejects late chunks, and expires uploads at a hard maximum lifetime. Added security integration coverage. Commit: `5f79b71`.
