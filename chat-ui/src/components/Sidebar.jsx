@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export default function Sidebar({ session, chats, activeChat, onSelectChat, onCreateGroup, onCreatePrivate, isOpen, onClose }) {
+export default function Sidebar({ session, chats, activeChat, onSelectChat, onCreateGroup, onCreatePrivate, dmRequests = [], onDMRequestDecision, isOpen, onClose }) {
     const [showCreateMenu, setShowCreateMenu] = useState(false);
 
     const isActive = (chat) => chat && activeChat?.id === chat.id && activeChat?.type === chat.type;
@@ -43,6 +43,22 @@ export default function Sidebar({ session, chats, activeChat, onSelectChat, onCr
                             onClick={() => onSelectChat(g)}
                         >
                             # {g.name}
+                        </div>
+                    ))}
+                </div>
+
+                <div className="section">
+                    <h3 className="section-title">Message requests</h3>
+                    {dmRequests.length === 0 && <div className="empty-list">No requests</div>}
+                    {dmRequests.map(request => (
+                        <div className="request-card" key={request.userId}>
+                            <button className="request-name" onClick={() => onSelectChat({ id: request.userId, name: request.username, type: 'private' })}>
+                                @{request.username}: {request.firstMessage?.content || 'File request'}
+                            </button>
+                            <div className="request-actions">
+                                <button onClick={() => onDMRequestDecision(request.userId, 'accept')}>Accept</button>
+                                <button onClick={() => onDMRequestDecision(request.userId, 'reject')}>Decline</button>
+                            </div>
                         </div>
                     ))}
                 </div>
@@ -170,6 +186,10 @@ export default function Sidebar({ session, chats, activeChat, onSelectChat, onCr
           padding-left: 1rem;
           font-style: italic;
         }
+        .request-card { margin: 0.4rem 0; padding: 0.6rem; border-radius: var(--border-radius); background: var(--bg-tertiary); }
+        .request-name { width: 100%; overflow: hidden; text-align: left; background: transparent; color: var(--text-primary); font-size: 0.78rem; padding: 0.2rem; }
+        .request-actions { display: flex; gap: 0.35rem; margin-top: 0.4rem; }
+        .request-actions button { flex: 1; font-size: 0.7rem; padding: 0.3rem; }
       `}</style>
             </aside>
         </>

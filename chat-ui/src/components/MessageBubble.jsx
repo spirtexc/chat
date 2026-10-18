@@ -1,37 +1,47 @@
 import { useMemo } from 'react';
+import { authService } from '../services/auth';
 
 export default function MessageBubble({ message, isOwn, senderName }) {
   const time = useMemo(() => {
     return new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }, [message.timestamp]);
 
-  const handleDownload = (e) => {
+  const handleDownload = async (e) => {
     e.stopPropagation(); // Prevent bubbling if needed
-    // The link already handles download via header, but we can do extra logic here if needed
+    e.preventDefault();
+    const response = await fetch(`/api/files/${message.fileId}`, { headers: authService.getAuthHeaders() });
+    if (!response.ok) return;
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = message.fileName || 'download';
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className={`message-row ${isOwn ? 'own' : 'other'}`}>
       <div className="message-content">
         {!isOwn && <div className="sender-name">{senderName || message.senderId}</div>}
-        <div className="bubble">
+        <div className={`bubble ${message.sendFailed ? 'failed' : ''}`}>
           {message.fileId ? (
             <div className="file-attachment">
               <div className="file-icon">📄</div>
               <div className="file-details">
-                <div className="file-name">{message.fileName || "Unknown File"}</div>
+                <div className="file-name">{message.fileExpired ? '已過期' : (message.fileName || "Unknown File")}</div>
                 <div className="file-size">{message.fileSize ? (message.fileSize / 1024).toFixed(1) + ' KB' : ''}</div>
-                <a
+                {!message.fileExpired && <a
                   href={`/api/files/${message.fileId}`}
                   download
                   className="download-link"
                   onClick={handleDownload}
                 >
                   Download
-                </a>
+                </a>}
               </div>
             </div>
-          ) : message.content}
+          ) : (message.content || (message.sendFailed ? '訊息未發送' : ''))}
+          {message.sendFailed && <span className="send-failed" title={message.sendError || message.error}>❗</span>}
         </div>
         <div className="timestamp">{time}</div>
       </div>
@@ -86,6 +96,9 @@ export default function MessageBubble({ message, isOwn, senderName }) {
         .other .bubble {
           border-bottom-left-radius: 4px;
         }
+
+        .bubble.failed { position: relative; padding-right: 2rem; }
+        .send-failed { position: absolute; right: 0.55rem; top: 0.55rem; color: #ef4444; cursor: help; }
 
         .file-attachment {
             display: flex;

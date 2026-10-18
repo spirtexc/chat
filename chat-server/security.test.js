@@ -7,6 +7,28 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { io: ioClient } = require('socket.io-client');
 
+process.env.ADMIN_USERNAME = 'test_admin';
+process.env.ADMIN_PASSWORD = 'test-admin-password';
+
+async function adminHeaders(baseUrl) {
+    const response = await fetch(`${baseUrl}/api/admin/login`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD })
+    });
+    if (!response.ok) throw new Error('Test admin login failed');
+    return { Authorization: `Bearer ${(await response.json()).token}` };
+}
+
+async function register(baseUrl, username, password) {
+    const headers = await adminHeaders(baseUrl);
+    const invitation = await fetch(`${baseUrl}/api/admin/invites`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ count: 1 }) });
+    const { invites } = await invitation.json();
+    return fetch(`${baseUrl}/api/login`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, inviteCode: invites[0].code })
+    });
+}
+
 async function freePort() {
     return new Promise((resolve, reject) => {
         const listener = net.createServer();
@@ -72,20 +94,14 @@ test('security controls: CORS, auth, login throttling, upload integrity and owne
         })).status, 413, 'oversized JSON body must be rejected');
 
         assert.equal((await fetch(`${baseUrl}/api/chats`)).status, 401);
-        const loginResponse = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'security_user', password: 'correct-horse-1' })
-        });
+        const loginResponse = await register(baseUrl, 'security_user', 'correct-horse-1');
         assert.equal(loginResponse.status, 200);
         const session = await loginResponse.json();
         assert.equal(typeof session.token, 'string');
         assert.equal(session.password, undefined);
         const authHeaders = { Authorization: `Bearer ${session.token}` };
         assert.equal((await fetch(`${baseUrl}/api/chats`, { headers: authHeaders })).status, 200);
-        const secondLogin = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'other_security_user', password: 'correct-horse-2' })
-        });
+        const secondLogin = await register(baseUrl, 'other_security_user', 'correct-horse-2');
         const secondSession = await secondLogin.json();
         const connectSocket = (token, origin = 'http://allowed.example') => new Promise((resolve, reject) => {
             const socket = ioClient(baseUrl, {
@@ -135,10 +151,7 @@ test('security controls: CORS, auth, login throttling, upload integrity and owne
             headers: { Authorization: `Bearer ${secondSession.token}` }
         })).status, 403, 'unrelated user must not download the file');
 
-        const thirdLogin = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'third_security_user', password: 'correct-horse-3' })
-        });
+        const thirdLogin = await register(baseUrl, 'third_security_user', 'correct-horse-3');
         const thirdSession = await thirdLogin.json();
         const socketA = await connectSocket(session.token);
         const socketB = await connectSocket(secondSession.token);
@@ -268,10 +281,7 @@ test('inactive temporary uploads expire and are removed', async () => {
             }
         }
         assert.equal(ready, true, 'cleanup test server must start');
-        const login = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'cleanup_test_user', password: 'cleanup-pass-1' })
-        });
+        const login = await register(baseUrl, 'cleanup_test_user', 'cleanup-pass-1');
         const session = await login.json();
         const upload = await fetch(`${baseUrl}/api/upload/init`, {
             method: 'POST', headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json' },
@@ -317,10 +327,7 @@ test('stale-upload cleanup does not delete a session during a slow chunk write',
             }
         }
         assert.equal(ready, true, 'slow-upload test server must start');
-        const login = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'slow_upload_test', password: 'slow-upload-pass' })
-        });
+        const login = await register(baseUrl, 'slow_upload_test', 'slow-upload-pass');
         const session = await login.json();
         const authHeaders = { Authorization: `Bearer ${session.token}` };
         const payload = Buffer.alloc(1024 * 1024, 0x61);
@@ -392,10 +399,7 @@ test('chunk arriving after stale cleanup gets a not-found response', async () =>
             }
         }
         assert.equal(ready, true, 'late-chunk test server must start');
-        const login = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'late_chunk_test', password: 'late-chunk-pass' })
-        });
+        const login = await register(baseUrl, 'late_chunk_test', 'late-chunk-pass');
         const session = await login.json();
         const authHeaders = { Authorization: `Bearer ${session.token}` };
         const payload = Buffer.from('x');
@@ -444,10 +448,7 @@ test('upload sessions have a hard maximum lifetime despite recent activity', asy
             }
         }
         assert.equal(ready, true, 'lifetime test server must start');
-        const login = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'upload_lifetime_test', password: 'upload-lifetime-pass' })
-        });
+        const login = await register(baseUrl, 'upload_lifetime_test', 'upload-lifetime-pass');
         const session = await login.json();
         const authHeaders = { Authorization: `Bearer ${session.token}` };
         const payload = Buffer.from('x');
@@ -498,10 +499,7 @@ test('session expiry revokes HTTP access and disconnects live sockets', async ()
             }
         }
         assert.equal(ready, true, 'session test server must start');
-        const login = await fetch(`${baseUrl}/api/login`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'expiry_test_user', password: 'expiry-pass-1' })
-        });
+        const login = await register(baseUrl, 'expiry_test_user', 'expiry-pass-1');
         const session = await login.json();
         socket = ioClient(baseUrl, {
             auth: { token: session.token }, transports: ['websocket'], reconnection: false,

@@ -14,6 +14,8 @@ function App() {
   const [activeChat, setActiveChat] = useState(null);
   const [messages, setMessages] = useState([]);
   const [usernamesMap, setUsernamesMap] = useState({}); // { [userId]: username }
+  const [dmRequests, setDmRequests] = useState([]);
+  const [failedMessages, setFailedMessages] = useState([]);
 
   // 1. Check Session
   useEffect(() => {
@@ -44,6 +46,11 @@ function App() {
     }
   }, [session, activeChat]);
 
+  const loadDMRequests = useCallback(async () => {
+    if (!session) return;
+    try { setDmRequests(await chatService.getDMRequests()); } catch { /* background refresh */ }
+  }, [session]);
+
   useEffect(() => {
     if (session) {
       loadChats();
@@ -70,13 +77,14 @@ function App() {
       try {
         const userChats = await chatService.getUserChats(session.userId);
         setChats(userChats);
-      } catch (err) {
+        loadDMRequests();
+      } catch {
         // Silent fail on background refresh unless critical
       }
     }, 2000);
 
     return () => clearInterval(intervalId);
-  }, [session, activeChat]);
+  }, [session, activeChat, loadDMRequests]);
 
   // 4. Socket Listeners for Real-time
   useEffect(() => {
@@ -93,8 +101,11 @@ function App() {
 
         if (isMatch) {
           setMessages(prev => {
-            // Avoid duplicates if polling and socket hit at same time
-            if (prev.find(m => m.id === msg.id)) return prev;
+            const existingIndex = prev.findIndex(m => m.id === msg.id);
+            if (existingIndex !== -1) {
+              if (!msg.sendFailed) return prev;
+              return prev.map(message => message.id === msg.id ? { ...message, ...msg } : message);
+            }
             return [...prev, msg];
           });
         }
@@ -102,16 +113,18 @@ function App() {
 
       // Always refresh chats list to show new privates/groups in sidebar
       loadChats();
+      loadDMRequests();
     };
 
     socket.on('message:new', handleNewMessage);
-    socket.on('chat:update', loadChats);
+    const handleChatUpdate = () => { loadChats(); loadDMRequests(); };
+    socket.on('chat:update', handleChatUpdate);
 
     return () => {
       socket.off('message:new', handleNewMessage);
-      socket.off('chat:update', loadChats);
+      socket.off('chat:update', handleChatUpdate);
     };
-  }, [session, activeChat, loadChats]);
+  }, [session, activeChat, loadChats, loadDMRequests]);
 
   // 5. Build Usernames Map for Messages
   useEffect(() => {
@@ -154,10 +167,46 @@ function App() {
 
   const handleSendMessage = (text, fileId) => {
     if (!activeChat || !session) return;
-    chatService.sendMessage(session.userId, activeChat.id, activeChat.type, text, fileId);
+    const target = activeChat;
+    chatService.sendMessage(session.userId, target.id, target.type, text, fileId).then(result => {
+      if (result?.ok) return;
+      setFailedMessages(prev => [...prev, {
+        id: `failed-${Date.now()}-${Math.random()}`, senderId: session.userId,
+        targetId: target.id, targetType: target.type, content: text, timestamp: Date.now(),
+        sendFailed: true, error: result?.error || '訊息未發送：用戶未接受好友請求'
+      }]);
+    }).catch(() => {});
     // Optimistic update or wait for socket? 
     // Socket will come back fast. Let's wait for socket for simplicity or optimistic.
     // For now, let's trust socket.
+  };
+
+  const handleCreateInvite = async () => {
+    try {
+      const invite = await chatService.createInvite();
+      try { await navigator.clipboard.writeText(invite.code); } catch { /* shown below */ }
+      alert(`Invitation code (expires in 3 days):\n${invite.code}`);
+    } catch (error) { alert(error.message); }
+  };
+
+  const handleDMRequestDecision = async (userId, decision) => {
+    try {
+      await chatService.decideDMRequest(userId, decision);
+      await loadDMRequests();
+      if (decision === 'accept') {
+        setActiveChat({ id: userId, name: usernamesMap[userId] || userId, type: 'private' });
+        await loadChats();
+      }
+    } catch (error) { alert(error.message); }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!window.confirm('Delete this account? Group membership and sessions will be removed.')) return;
+    try {
+      const response = await fetch('/api/account', { method: 'DELETE', headers: authService.getAuthHeaders() });
+      if (!response.ok) throw new Error('Account deletion failed');
+      handleLogout();
+    } catch (error) { alert(error.message); }
   };
 
   const handleCreateGroup = async (name) => {
@@ -226,6 +275,8 @@ function App() {
         onSelectChat={handleSelectChat}
         onCreateGroup={handleCreateGroup}
         onCreatePrivate={handleCreatePrivate}
+        dmRequests={dmRequests}
+        onDMRequestDecision={handleDMRequestDecision}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
       />
@@ -248,12 +299,16 @@ function App() {
               </div>
             </div>
           </div>
-          <button onClick={handleLogout} className="logout-btn">Logout</button>
+          <div className="account-actions">
+            <button onClick={handleCreateInvite} className="logout-btn">Invite</button>
+            <button onClick={handleDeleteAccount} className="logout-btn">Delete account</button>
+            <button onClick={handleLogout} className="logout-btn">Logout</button>
+          </div>
         </div>
 
         <ChatWindow
           activeChat={activeChat}
-          messages={messages}
+          messages={[...messages, ...failedMessages.filter(m => activeChat && m.targetType === activeChat.type && m.targetId === activeChat.id)]}
           currentUser={session}
           usernamesMap={usernamesMap}
           onSendMessage={handleSendMessage}
@@ -349,6 +404,8 @@ function App() {
           color: var(--text-secondary);
           cursor: pointer;
         }
+
+        .account-actions { display: flex; gap: 0.5rem; }
         
         .logout-btn:hover {
           color: var(--text-primary);

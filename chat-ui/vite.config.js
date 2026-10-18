@@ -5,6 +5,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
+    // Keep the UI reachable only from this machine; Tailscale Serve proxies to loopback.
+    host: '127.0.0.1',
     allowedHosts: ['spi.tail380dbe.ts.net'],
     proxy: {
       '/api': {

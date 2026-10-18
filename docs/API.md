@@ -1,6 +1,6 @@
 # HTTP API and realtime events
 
-This is the current interface implemented by `chat-server/server.js` and used by the UI service wrappers. It describes behavior, not a security certification. Requests other than login require `Authorization: Bearer <token>`; Socket.IO uses `auth: { token }` during connection. Tokens are process-memory sessions and are invalidated by server restart or logout. See [Security](SECURITY.md) for remaining risks.
+This is the current interface implemented by `chat-server/server.js` and used by the UI service wrappers. It describes behavior, not a security certification. Ordinary protected requests use `Authorization: Bearer <user-token>`; admin endpoints use a separate `Authorization: Bearer <admin-token>`. Socket.IO uses `auth: { token }` during connection. Both session types are process-memory sessions and are invalidated by server restart or logout. See [Security](SECURITY.md) for remaining risks.
 
 All API routes are under `/api`. JSON requests use `application/json`; upload chunks are sent as raw binary bodies. The server applies a 32 KiB JSON body limit, an IP-based API limit of 300 requests/minute, and a login limit of 10 requests/15 minutes. These counters are in memory and use the direct peer IP.
 
@@ -8,8 +8,22 @@ All API routes are under `/api`. JSON requests use `application/json`; upload ch
 
 | Method and path | Authentication | Current behavior |
 | --- | --- | --- |
-| `POST /api/login` | None | Accepts `{ username, password }`. Creates an account for a previously unseen valid username, or checks the existing account password. Returns `{ userId, username, loginTime, token, expiresAt }`. New usernames must be 3–32 ASCII letters/digits/underscore/dot/hyphen; new passwords are 8–128 characters. Existing password input is capped at 128 characters. |
+| `POST /api/login` | None | Accepts `{ username, password, inviteCode? }`. Existing users sign in with their password. New accounts require a valid, unused invitation code. Returns `{ userId, username, loginTime, token, expiresAt }`. New usernames must be 3–32 ASCII letters/digits/underscore/dot/hyphen; passwords are 8–128 characters. |
 | `POST /api/logout` | Bearer token | Revokes that token, disconnects its sockets, returns `204`. |
+| `POST /api/invites` | User bearer token | Creates one random, single-use invite if fewer than two unexpired unused invites are outstanding for the caller. Expiry is three days. |
+| `GET /api/invites` | User bearer token | Lists the caller's active unused invites. Expired invites are cleaned up and release a slot. |
+| `DELETE /api/account` | User bearer token | Archives the account, removes group membership, revokes all sessions and invites, disconnects sockets, and releases the username. Existing authored messages remain and display as `已注銷用戶`. |
+| `GET /api/dm-requests` | User bearer token | Lists incoming pending requests with the first message preview. |
+| `POST /api/dm-requests/:userId/accept` | User bearer token | Accepts an incoming request, reveals queued messages, and allows normal two-way messaging. |
+| `POST /api/dm-requests/:userId/reject` | User bearer token | Rejects a request and discards queued messages; later sends receive the same generic friend-request error. |
+| `POST /api/admin/login` | None | Accepts administrator `{ username, password }`; returns a separate 12-hour admin bearer token. Credentials load from `ADMIN_USERNAME`/`ADMIN_PASSWORD` or the local ignored `chat-server/admin-auth.json` hash file. |
+| `/api/admin/*` | Admin bearer token | Admin-only APIs below; an ordinary user token is not sufficient. |
+| `POST /api/admin/invites` | Admin bearer token | Accepts `{ count? }` (1–1,000 per request); administrators may create additional batches without a lifetime quota. |
+| `GET /api/admin/accounts` | Admin bearer token | Lists archived-account metadata available to this process and local account archive files. |
+| `POST /api/admin/accounts/:userId/restore` | Admin bearer token | Explicitly restores an archived account if its username is not currently taken. It does not issue a session. |
+| `GET /api/admin/archives` | Admin bearer token | Lists weekly/monthly bundles, manifests, sizes, and SHA-256 checksums. |
+| `POST /api/admin/archives/run` | Admin bearer token | Runs due archive jobs. `forceWeekly` / `forceMonthly` are maintenance controls for their corresponding bundling tier. |
+| `GET /api/admin/archives/:tier/:name` | Admin bearer token | Downloads one listed `weekly` or `monthly` bundle. |
 | `GET /api/chats` | Bearer token | Returns the public chat, groups containing the authenticated user, and private participants found in message history. Identity comes from the token, not a query parameter. |
 | `POST /api/groups` | Bearer token | Accepts `{ name }`; creates a group with the caller as its first member and returns the group object. |
 | `POST /api/groups/:id/members` | Bearer token | Accepts `{ inputId }` as an exact username or `#userId`. Any current group member may add an existing user. Returns `{ success: true }`, or `{ success: false, message: "Already member" }` if already present. |
@@ -19,9 +33,9 @@ All API routes are under `/api`. JSON requests use `application/json`; upload ch
 | `POST /api/upload/init` | Bearer token | Accepts `{ filename, size, mime, hash }`; max file size 25 MiB. Limits outstanding uploads to 3 and 50 MiB per user, and 100 and 512 MiB globally. Returns `{ uploadId, exists }` or a deduplicated `{ fileId, exists: true }` when an accessible file with the same size/hash exists. |
 | `POST /api/upload/chunk?uploadId=...&chunkIndex=...` | Bearer token | Sends one raw chunk (normally 1 MiB). Chunk index, expected byte length, duplicate writes, ownership, and active upload quotas are checked. |
 | `POST /api/upload/complete` | Bearer token | Accepts `{ uploadId }`; requires all chunks in order and verifies final size and SHA-256 before returning `{ fileId, success: true }`. |
-| `GET /api/files/:fileId` | Bearer token | Downloads as `application/octet-stream` with a sanitized attachment filename. Access is allowed to the creator or a user with access through a message attachment in a public chat, their private conversation, or a group they belong to. |
+| `GET /api/files/:fileId` | Bearer token | Downloads as `application/octet-stream` with a sanitized attachment filename. Access is allowed to the creator or a user with access through a message attachment in a public chat, their private conversation, or a group they belong to. Completed files expire seven days after completion; expired downloads return `410 { error: "File expired" }`. |
 
-Errors use JSON `{ error: ... }` (logout is `204`); common statuses include `400` invalid input, `401` missing/expired authentication, `403` denied access/origin, `404` missing resource, `409` upload conflict, `413` oversized JSON, and `429` rate/quota limit. Exact error wording is not a stable API contract.
+Errors use JSON `{ error: ... }` (logout is `204`); common statuses include `400` invalid input/invite, `401` missing/expired authentication, `403` denied access/origin, `404` missing resource, `409` conflict, `410` expired file, `413` oversized JSON, and `429` rate/quota limit. A private-message send uses a Socket.IO acknowledgement `{ ok, error?, code?, pending? }`; denied friend requests use the generic text `訊息未發送：用戶未接受好友請求`. Self-messages are rejected. The first message is delivered immediately; up to five follow-ups are hidden from the recipient until acceptance.
 
 ## Socket.IO
 
@@ -31,8 +45,8 @@ Connect through the Vite `/socket.io` proxy in development. Supply the bearer to
 
 | Direction | Event | Payload / effect |
 | --- | --- | --- |
-| UI → server | `message:send` | `{ senderId, targetId, targetType, content, fileId? }`. Sender must match the socket's authenticated user. Target type/ID, membership, content length (max 5,000 characters), attachment access, session, and a 60-message/minute socket limit are checked. Invalid/rate-limited events are silently ignored. |
+| UI → server | `message:send` | `{ senderId, targetId, targetType, content, fileId? }`, optional acknowledgement. Sender must match the socket's authenticated user. Target type/ID, membership, content length (max 5,000 characters), attachment access, session, and a 60-message/minute socket limit are checked. Private first-contact requests reveal one message; up to five follow-ups are held pending acceptance. |
 | server → clients | `message:new` | Stored message `{ senderId, targetId, targetType, content, fileId, id, timestamp, fileName?, fileSize? }`. Public messages go to all connected clients; group messages to that group room; private messages to the two user rooms. |
-| server → relevant user sockets | `chat:update` | Group-created and member-added updates. The current events are `{ type: "group_created", group }` and `{ type: "member_added", groupId, userId }`. |
+| server → relevant user sockets | `chat:update` | Group-created/member-added/member-removed and DM request-decision updates. |
 
 The UI also polls chat lists/history every two seconds. Keep this document synchronized with server validation, payloads, room routing, and UI wrappers when the interface changes.

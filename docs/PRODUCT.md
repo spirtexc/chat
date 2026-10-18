@@ -1,14 +1,15 @@
 # Product behavior and implementation status
 
-**Status snapshot: 2026-10-16.** Intended behavior below is drawn from the supplied temporary-chat specification and the clarified feature request in [FEATURE_REQUESTS.md](../FEATURE_REQUESTS.md). Current behavior is based on source inspection, not a new end-to-end test run. Do not treat an intended rule as implemented unless the status says so.
+**Status snapshot: 2026-10-18.** Intended behavior below is drawn from the supplied temporary-chat specification and clarified feature request in [FEATURE_REQUESTS.md](../FEATURE_REQUESTS.md). Lifecycle behavior is implemented in the source and covered by `chat-server/lifecycle.test.js`; final full-suite verification is tracked in [Security](SECURITY.md).
 
 ## Intended product
 
 ### Accounts and lifecycle
 
-- Username/password login creates an account when the username is new; existing accounts require the correct password.
+- Existing accounts use username/password login. New accounts require a random, single-use invitation code that expires after three days. Admins can generate batches without a lifetime quota; other users can have two active unused codes.
 - User ID is the unique identity; a display username is not sufficient identity where duplicates are allowed.
-- Account inactivity, invite-only registration, account deletion/restore, and archive lifecycle are described in the active feature request. It is **not Ready** until the administrator bootstrap/setup questions are resolved.
+- Seven days without authenticated activity deactivates and archives an account. Manual deletion is also available; admins can explicitly restore an archived account if its username is free.
+- A separate `/admin` page handles invitations, archive downloads, and restoration. Current Vite/server setup binds to loopback; Tailscale Serve is tailnet-only. Admin APIs also require their own administrator login.
 
 ### Conversations and messages
 
@@ -16,25 +17,25 @@
 - Public messages target `targetType=public`, `targetId=public`.
 - A group has a generated ID, name, and member user IDs; the creator starts as a member. Group access should be limited to members.
 - A private conversation is between two user IDs; routing must not depend on ambiguous username matches.
-- The UI provides a public channel, group management, and private chat lookup. Product requirements for DM requests are part of the unresolved lifecycle request.
+- First-contact DM delivers one message, with up to five later messages held from the recipient until acceptance. Rejection hides queued messages and later sends fail with a generic reason. Self-messages are rejected.
 
 ### Files
 
-- Users can attach uploaded files to chat messages. The lifecycle feature request proposes seven-day expiry, protected archives, and explicit expired-file handling; these behaviors are not implemented yet.
+- Users can attach uploaded files to chat messages. Files expire seven days after upload completion, are visibly marked `已過期`, and downloads return HTTP 410. Expired file bytes are included in protected weekly/monthly archive bundles.
 
 ## Current implementation versus intended behavior
 
 | Area | Current source behavior | Status / remaining gap |
 | --- | --- | --- |
-| Login and registration | `POST /api/login` creates unknown accounts with valid username/password lengths; known usernames require the existing password. Passwords use salted `scrypt`; legacy Base64 passwords are upgraded on successful login. | Partial: registration is open; no invite flow or account deletion exists. Username is the user map key, so duplicate usernames cannot be represented. |
-| Sessions and expiry | Login issues a random bearer token with a default seven-day TTL. Protected HTTP routes and Socket.IO require it; logout revokes the token and disconnects its sockets. | Partial: tokens and sessions are memory-only; browser token is in `localStorage`; server restart invalidates sessions. There is no separate persistent account-inactivity lifecycle. |
+| Login and registration | Existing accounts require their password; new accounts require a single-use, three-day invite. Passwords use salted `scrypt`; legacy Base64 passwords upgrade on successful login. | Implemented; user records and invitations remain process-memory only. Same-name re-registration receives a new ID after account deletion. |
+| Sessions and expiry | User login issues a random bearer token with a default seven-day TTL; authenticated activity refreshes the inactivity clock. After seven inactive days the account is archived/deleted. Admin login has a separate 12-hour in-memory token. | Partial: tokens and sessions are memory-only; browser token remains in `localStorage`; restart invalidates sessions and volatile account/message metadata. |
 | Public chat | Public room is listed; authenticated users can send messages to the public target. Public messages are emitted to all connected sockets. | Prototype behavior implemented; persistence, moderation, durable identity, and production abuse controls remain absent. |
 | Groups | Authenticated user can create a group; any group member can add another existing user by exact username or `#userId`. Group history/send is membership-checked and messages are routed to group rooms. | Basic behavior implemented; roles/admin controls and DM/invite lifecycle are not implemented. |
-| Private chat and lookup | Authenticated exact username/`#userId` lookup returns a user. Private history and message delivery are limited to the two user IDs. | Basic DM implemented; no request/accept/reject workflow, username collision handling, or account inactivity checks. |
+| Private chat and lookup | Authenticated exact username/`#userId` lookup returns active users. Private first-contact messages create a pending request; accept reveals queued messages, reject blocks future delivery with generic failure text. | Implemented with five queued-message maximum; relationship state is memory-only. |
 | Messaging and realtime | Authenticated socket sender is checked against payload; target type, group membership, content length, session, and message rate are checked. Messages are in memory; UI also polls every two seconds. | Partial: full authorization/event/concurrency review remains open; no durable history. |
-| File sharing | Authenticated chunk upload enforces 25 MiB max, exact chunk lengths/order, owner, quotas and stale cleanup; completion verifies size and SHA-256. Download uses attachment content type and checks creator or conversation access. | Partial: metadata is memory-only; no retention expiry, protected archive, durable storage, or restore lifecycle. |
+| File sharing | Authenticated chunk upload enforces 25 MiB max, exact chunk lengths, ownership, quotas and stale cleanup; completion verifies size/hash. Completed files expire after seven days, are marked expired in message metadata, and are compressed into admin-only archive bundles. | Retention/archive lifecycle implemented; file metadata remains memory-only and is not reconstructed after restart. |
 | Realtime presence/expiry events | `message:new` and group-related `chat:update` are present. | Intended `user:login` and `user:expired` events are not implemented. |
-| Persistence | Users, groups, messages, sessions, and file metadata are process memory; upload bytes are on disk. | Not production-ready: restart loses records/metadata; files may remain orphaned. Backups and restore are not configured. |
+| Persistence | Users/groups/messages/sessions and most file metadata are process memory; account/file archive artifacts and bundles are on disk. | Not production-ready: restart loses active data and metadata; archive bundles are not a full application backup and do not reconstruct all state. |
 | Deployment | Server defaults to loopback; Vite proxies API/socket traffic. A tailnet-only Tailscale Serve setup is recorded in [HANDOFF.md](../HANDOFF.md). | Development-only. Do not expose publicly; HTTPS/WSS ingress alone does not close application and persistence blockers. |
 
 ## Source map

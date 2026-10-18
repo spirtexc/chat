@@ -11,7 +11,10 @@ This remains a prototype and is **not ready for public hosting**. The current im
 - **No authenticated identity:** login now returns a random bearer token; protected HTTP endpoints and Socket.IO connections require it. Sender identity is derived from the token, not trusted from the message payload. Logout revokes the token.
 - **Authorization gaps:** chat reads use the authenticated identity; group message reads/sends and membership changes check membership; private messages are delivered only to the two participants; group messages use member rooms; file downloads and message attachments check file access.
 - **Error disclosure:** login and general HTTP error responses no longer return stack traces or internal details. Message bodies and password fields are not logged.
-- **Unsafe expired-account replacement:** expiration no longer lets someone claim an existing username with a new password. Expiration applies to sessions instead of replacing the account.
+- **Account takeover through expiry:** expired accounts are archived before the username is released. A same-name registration requires a new invitation and receives a new user ID; only an explicit admin action restores the old account.
+- **Open registration and unmediated DMs:** new accounts now require a single-use three-day invite; user invite slots are capped at two and admins can create invite batches. First-contact DMs expose only the initial message until acceptance, cap queued messages at five, allow rejection, reject self-DMs, and use a generic failure reason.
+- **Account/file/archive lifecycle:** seven days without authenticated activity causes account archival/deletion, removes group memberships, revokes sessions/invites, and disconnects sockets. Admins can explicitly restore archived accounts. Completed files expire after seven days; expired downloads return 410 and archive bundles are available only through admin-authenticated routes.
+- **Administrator surface:** a separate `/admin` page and API use a separate credential and token. In the current deployment, Vite and the backend bind to loopback and Tailscale Serve is tailnet-only; this is a deployment boundary, not a general network ACL for arbitrary hosting.
 - **Unbounded upload metadata/chunks:** metadata is capped at 25 MB, chunk bodies at 1 MB with exact expected sizes, indexes/sequences are checked, SHA-256 and assembled size are verified, duplicate/concurrent chunks are rejected, upload actions require the owner, active upload quotas are enforced, and stale/unresumable temp data is cleaned.
 - **Unsafe downloaded content:** file responses use `application/octet-stream` and a sanitized attachment filename.
 
@@ -25,8 +28,8 @@ These items remain open. Do not expose the app publicly until the applicable ite
   - Verify: requests from an allowed origin succeed; an untrusted origin is rejected for both HTTP and websocket handshake, including preflight.
 - [x] **Add initial rate limits and input limits** for login and API requests, JSON body size, and Socket.IO message rate. Limits are process-memory/IP-based and need shared storage or trusted-ingress enforcement for multi-instance/proxied deployments.
   - Verify: repeated login attempts and oversized/invalid request bodies are throttled/rejected; legitimate requests still work.
-- [ ] **Decide account-creation policy.** Unknown usernames still auto-register. New usernames are limited to 3–32 ASCII letters/digits/underscore/dot/hyphen; new passwords must be at least 8 characters. Decide whether open registration should be replaced with invites or explicit registration.
-  - Verify: boundary/invalid credentials are rejected consistently; registration and login behavior matches the documented policy.
+- [x] **Close open account creation.** New accounts require a valid, unexpired, single-use invitation; user capacity is two active codes. Admins create invites through the separate admin API.
+  - Verify: missing/expired/reused codes, concurrent redemption, capacity, expiry slot return, and inviter deletion are covered in `lifecycle.test.js`.
 - [ ] **Complete authorization review** for every HTTP route and Socket.IO event. Initial tests cover forged senders, private/group delivery and reads, non-member invites, upload ownership, guessed file access, logout, and expiry; the remaining route/event matrix still needs review.
   - Verify: add negative tests using two or more users: forged sender, non-member group read/send/invite, unrelated private read/send, revoked/expired token, and guessed file IDs all fail; legitimate participants succeed.
 
@@ -39,6 +42,9 @@ These items remain open. Do not expose the app publicly until the applicable ite
 - [ ] **Replace volatile application storage** with durable storage and define migrations, backup/restore, retention, and uploaded-file cleanup.
   - Verify: restart preserves expected users/messages/groups/files; backup restore is exercised; orphaned file/temp cleanup is checked.
 
+- [x] **Implement requested account, DM-request, file-expiry, and archive policies.** See [Product](PRODUCT.md) and [API](API.md) for the current contracts. Archive bundles are filesystem artifacts, not a replacement for persistent application storage.
+  - Verify: `lifecycle.test.js` exercises allow/deny behavior, account/socket/session deletion, fresh same-name signup, explicit admin restore, seven-day file expiry (using a shortened test retention), active-upload protection, archive failure/retry, weekly/monthly bundling, and admin-only access.
+
 ### P2 — deployment and operational readiness
 
 - [ ] **Configure deployment security:** HTTPS/WSS, environment-based origins and secrets, non-debug error handling, safe logs, monitoring/alerting, backups, and recovery steps.
@@ -48,8 +54,12 @@ These items remain open. Do not expose the app publicly until the applicable ite
 
 ## Verification status
 
-- `npm test` in `chat-server/`: 3 focused security integration tests pass, including allowed/denied HTTP and Socket.IO origins, bad socket token, HTTP auth/logout/expiry, login throttle, invalid inputs, group/private authorization, upload integrity/ownership/quotas/cleanup, and file download access.
+Last checked: 2026-10-18.
+
+- `npm test` in `chat-server/`: **11 tests pass**, including invite concurrency/expiry/capacity, DM request states/caps, account deletion/restore and socket/session revocation, automatic inactivity deletion, file expiry/download errors, active-upload protection, archive retry/weekly/monthly bundling, and the existing security/upload suite.
 - `node --check server.js` in `chat-server/`: passes.
 - `npm run build` in `chat-ui/`: passes.
-- `npm audit` in both `chat-server/` and `chat-ui/`: zero reported vulnerabilities after non-breaking updates.
-- These are selected checks, not a full security review or production security certification.
+- Targeted ESLint on `src/App.jsx`, `src/main.jsx`, `src/components/Admin.jsx`, and `src/components/MessageBubble.jsx`: passes.
+- `npm run lint` in `chat-ui/`: still fails because ESLint includes generated `.vite/deps` and reports existing source warnings in other modified UI files; this feature did not change the lint configuration.
+- Dependency audit was not rerun as part of this feature.
+- These are selected checks, not a full security review or production security certification. The app remains **not ready for public hosting** while durable storage, cookie/CSRF migration, backup/restore operations, and deployment hardening remain open.

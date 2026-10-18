@@ -6,10 +6,13 @@ const { pipeline, Transform } = require('stream');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const runFile = promisify(execFile);
 
 const app = express();
 const server = http.createServer(app);
-const configuredOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173')
+const configuredOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,https://spi.tail380dbe.ts.net:8443')
     .split(',').map(origin => origin.trim()).filter(Boolean);
 for (const origin of configuredOrigins) {
     let parsed;
@@ -64,11 +67,22 @@ app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300 }));
 app.use(express.json({ limit: '32kb' }));
 
 // --- Storage Setup ---
-const UPLOAD_DIR = path.join(__dirname, 'uploads');
-const TEMP_DIR = path.join(__dirname, 'temp_uploads');
+const DATA_DIR = path.resolve(process.env.CHAT_DATA_DIR || __dirname);
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const TEMP_DIR = path.join(DATA_DIR, 'temp_uploads');
+const ARCHIVE_DIR = path.join(DATA_DIR, 'archive');
+const ACCOUNT_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'accounts');
+const FILE_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'files');
+const STAGING_DIR = path.join(ARCHIVE_DIR, 'staging');
+const WEEKLY_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'weekly');
+const MONTHLY_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'monthly');
+const DOWNLOADS_IN_PROGRESS = new Set();
+const ADMIN_AUTH_PATH = path.join(__dirname, 'admin-auth.json');
 
-if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR);
-if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR);
+for (const directory of [UPLOAD_DIR, TEMP_DIR, ARCHIVE_DIR, ACCOUNT_ARCHIVE_DIR, FILE_ARCHIVE_DIR,
+    STAGING_DIR, WEEKLY_ARCHIVE_DIR, MONTHLY_ARCHIVE_DIR]) {
+    if (!fs.existsSync(directory)) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+}
 
 // --- In-Memory Database ---
 const DB = {
@@ -78,10 +92,15 @@ const DB = {
     files: Object.create(null), // { fileId: { id, hash, originalName, size, mimeType, path, createdBy, createdAt } }
     uploads: Object.create(null), // uploadId -> upload metadata
     sessions: Object.create(null), // bearer token -> { userId, expiresAt }
+    adminSessions: Object.create(null),
+    invites: Object.create(null),
+    dmRelations: Object.create(null),
+    archivedUsers: Object.create(null),
+    pendingAccountArchives: Object.create(null),
 };
 
 // --- Utils ---
-const generateId = (prefix) => `${prefix}_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+const generateId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
 const hashPassword = (pwd) => {
     const salt = crypto.randomBytes(16);
     const digest = crypto.scryptSync(pwd, salt, 64);
@@ -108,6 +127,25 @@ const EXPIRY_MS = durationFromEnv('SESSION_TTL_MS', 7 * 24 * 60 * 60 * 1000);
 const UPLOAD_IDLE_TIMEOUT_MS = durationFromEnv('UPLOAD_IDLE_TIMEOUT_MS', 60 * 60 * 1000);
 const UPLOAD_MAX_LIFETIME_MS = durationFromEnv('UPLOAD_MAX_LIFETIME_MS', 24 * 60 * 60 * 1000);
 const UPLOAD_CLEANUP_INTERVAL_MS = durationFromEnv('UPLOAD_CLEANUP_INTERVAL_MS', 15 * 60 * 1000);
+const INVITE_TTL_MS = durationFromEnv('INVITE_TTL_MS', 3 * 24 * 60 * 60 * 1000);
+const ACCOUNT_INACTIVITY_MS = durationFromEnv('ACCOUNT_INACTIVITY_MS', 7 * 24 * 60 * 60 * 1000);
+const LIFECYCLE_INTERVAL_MS = durationFromEnv('LIFECYCLE_INTERVAL_MS', 60 * 1000);
+const FILE_RETENTION_MS = durationFromEnv('FILE_RETENTION_MS', 7 * 24 * 60 * 60 * 1000);
+const DM_PENDING_LIMIT = 5;
+const DM_FAILURE_TEXT = '訊息未發送：用戶未接受好友請求';
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const adminCredentials = loadAdminCredentials();
+
+function loadAdminCredentials() {
+    if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
+        return { username: process.env.ADMIN_USERNAME, passwordHash: hashPassword(process.env.ADMIN_PASSWORD) };
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(ADMIN_AUTH_PATH, 'utf8'));
+        if (typeof parsed.username === 'string' && /^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/i.test(parsed.passwordHash || '')) return parsed;
+    } catch {}
+    return null;
+}
 
 function requireAuth(req, res, next) {
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -116,7 +154,256 @@ function requireAuth(req, res, next) {
         if (session) delete DB.sessions[token];
         return res.status(401).json({ error: 'Authentication required' });
     }
+    const user = findUserById(session.userId);
+    if (!user) {
+        delete DB.sessions[token];
+        return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (Date.now() - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+        deleteAccount(user.userId, 'inactive');
+        return res.status(401).json({ error: 'Account deactivated due to inactivity' });
+    }
+    user.lastActivityAt = Date.now();
     req.userId = session.userId;
+    purgeInactiveUsers();
+    next();
+}
+
+function findUserById(userId) {
+    return Object.values(DB.users).find(user => user.userId === userId && !user.deletedAt);
+}
+
+function findActiveUserById(userId, now = Date.now()) {
+    const user = findUserById(userId);
+    if (!user) return null;
+    if (now - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+        try { deleteAccount(userId, 'inactive'); } catch { console.error('[ACCOUNT] Expired account archive failed'); }
+        return null;
+    }
+    return user;
+}
+
+function purgeInactiveUsers(now = Date.now()) {
+    for (const user of Object.values(DB.users)) {
+        if (user.deletedAt || now - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+            try { deleteAccount(user.userId, 'inactive'); } catch { console.error('[ACCOUNT] Inactive account archive failed; will retry'); }
+        }
+    }
+}
+
+function cleanupInvites(now = Date.now()) {
+    for (const [code, invite] of Object.entries(DB.invites)) {
+        if (invite.expiresAt <= now || (invite.createdBy !== 'admin' && !findUserById(invite.createdBy))) delete DB.invites[code];
+    }
+}
+
+function weekStartUtc(timestamp) {
+    const date = new Date(timestamp);
+    date.setUTCHours(0, 0, 0, 0);
+    const weekday = date.getUTCDay() || 7;
+    date.setUTCDate(date.getUTCDate() - weekday + 1);
+    return date;
+}
+
+function dateKey(date) { return date.toISOString().slice(0, 10); }
+
+function sha256File(filePath) {
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function expireCompletedFiles(now = Date.now()) {
+    for (const file of Object.values(DB.files)) {
+        if (file.expired || now - file.createdAt < FILE_RETENTION_MS || DOWNLOADS_IN_PROGRESS.has(file.id)) continue;
+        const destination = path.join(STAGING_DIR, 'files', `${file.id}-${path.basename(file.originalName)}`);
+        fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+        let moved = false;
+        try {
+            fs.renameSync(file.path, destination);
+            moved = true;
+            file.expiresAt = file.createdAt + FILE_RETENTION_MS;
+            const metadata = { id: file.id, originalName: file.originalName, size: file.size, mimeType: file.mimeType,
+                createdBy: file.createdBy, createdAt: file.createdAt, expiresAt: file.expiresAt,
+                archivedAt: now, source: file.path, sha256: sha256File(destination) };
+            fs.writeFileSync(`${destination}.json`, JSON.stringify(metadata), { mode: 0o600 });
+            file.expired = true;
+            file.archiveSource = destination;
+        } catch (error) {
+            if (moved && fs.existsSync(destination)) {
+                try {
+                    fs.rmSync(`${destination}.json`, { force: true });
+                    fs.renameSync(destination, file.path);
+                } catch {}
+            }
+            console.error('[FILES] Expiry archive failed; will retry');
+        }
+    }
+}
+
+async function makeBundle({ name, destination, start, end, inputs }) {
+    const finalPath = path.join(destination, name);
+    const manifestPath = `${finalPath}.manifest.json`;
+    if (fs.existsSync(finalPath) && fs.existsSync(manifestPath)) {
+        const prior = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const priorSources = (prior.entries || []).map(entry => `${entry.path}:${entry.sha256}`).sort();
+        const currentSources = inputs.filter(input => fs.existsSync(input.path)).map(input => {
+            const relativeName = `data/${input.name}`;
+            return `${relativeName}:${sha256File(input.path)}`;
+        }).sort();
+        if (prior.archiveSha256 === sha256File(finalPath) && JSON.stringify(priorSources) === JSON.stringify(currentSources)) {
+            return { path: finalPath, manifest: prior, reused: true };
+        }
+    }
+    const stage = fs.mkdtempSync(path.join(STAGING_DIR, 'bundle-'));
+    const entries = [];
+    let tempBundle = null;
+    try {
+        for (const input of inputs) {
+            if (!fs.existsSync(input.path)) continue;
+            const archivePath = `data/${input.name}`;
+            const outPath = path.join(stage, archivePath);
+            fs.mkdirSync(path.dirname(outPath), { recursive: true, mode: 0o700 });
+            fs.copyFileSync(input.path, outPath);
+            entries.push({ path: archivePath, source: input.source, timestamp: input.timestamp,
+                sha256: sha256File(outPath), size: fs.statSync(outPath).size });
+        }
+        const manifest = { archive: name, periodStart: new Date(start).toISOString(), periodEnd: new Date(end).toISOString(), entries };
+        fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+        tempBundle = `${finalPath}.tmp-${crypto.randomBytes(6).toString('hex')}`;
+        await runFile('tar', ['-czf', tempBundle, '-C', stage, 'manifest.json', 'data']);
+        await runFile('tar', ['-tzf', tempBundle]);
+        for (const entry of entries) {
+            const extracted = await runFile('tar', ['-xOf', tempBundle, entry.path], {
+                encoding: 'buffer', maxBuffer: Math.max(1024 * 1024, entry.size + 1024)
+            });
+            if (crypto.createHash('sha256').update(extracted.stdout).digest('hex') !== entry.sha256) {
+                throw new Error('Archive source checksum mismatch');
+            }
+        }
+        manifest.archiveSha256 = sha256File(tempBundle);
+        manifest.completedAt = new Date().toISOString();
+        fs.renameSync(tempBundle, finalPath);
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
+        if (manifest.archiveSha256 !== sha256File(finalPath)) throw new Error('Archive checksum mismatch');
+        return { path: finalPath, manifest, reused: false };
+    } finally {
+        fs.rmSync(stage, { recursive: true, force: true });
+        if (tempBundle) fs.rmSync(tempBundle, { force: true });
+    }
+}
+
+let archiveRunPromise = null;
+async function runArchiveJobs(now = Date.now(), force = false) {
+    const forceWeekly = force === true || force?.weekly === true;
+    const forceMonthly = force === true || force?.monthly === true;
+    if (archiveRunPromise) return archiveRunPromise;
+    archiveRunPromise = (async () => {
+        fs.mkdirSync(path.join(STAGING_DIR, 'files'), { recursive: true, mode: 0o700 });
+        const periodBuckets = new Map();
+        const add = (timestamp, input) => {
+            const week = weekStartUtc(timestamp);
+            const key = dateKey(week);
+            if (!periodBuckets.has(key)) periodBuckets.set(key, { start: week.getTime(), inputs: [] });
+            periodBuckets.get(key).inputs.push(input);
+        };
+        for (const entry of fs.readdirSync(path.join(STAGING_DIR, 'files'), { withFileTypes: true }).filter(item => item.isFile() && !item.name.endsWith('.json'))) {
+            const sourcePath = path.join(STAGING_DIR, 'files', entry.name);
+            const metaPath = `${sourcePath}.json`;
+            try {
+                const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+                add(meta.archivedAt, { path: sourcePath, name: `files/${entry.name}`, source: meta.source, timestamp: meta.archivedAt });
+            } catch {}
+        }
+        for (const entry of Object.values(DB.archivedUsers)) {
+            const accountPath = path.join(ACCOUNT_ARCHIVE_DIR, `${entry.user.userId}.json`);
+            if (fs.existsSync(accountPath)) add(entry.deletedAt, { path: accountPath, name: `accounts/${entry.user.userId}.json`, source: 'account deletion', timestamp: entry.deletedAt });
+        }
+        for (const accountFile of fs.readdirSync(ACCOUNT_ARCHIVE_DIR).filter(name => name.endsWith('.json'))) {
+            const userId = accountFile.slice(0, -5);
+            if (DB.archivedUsers[userId]) continue;
+            try {
+                const entry = JSON.parse(fs.readFileSync(path.join(ACCOUNT_ARCHIVE_DIR, accountFile), 'utf8'));
+                add(entry.deletedAt, { path: path.join(ACCOUNT_ARCHIVE_DIR, accountFile), name: `accounts/${accountFile}`, source: 'account deletion', timestamp: entry.deletedAt });
+            } catch {}
+        }
+        for (const [key, bucket] of periodBuckets) {
+            const weekEnd = bucket.start + 7 * 24 * 60 * 60 * 1000 - 1;
+            if (!forceWeekly && weekEnd > now) continue;
+            const startDate = new Date(bucket.start);
+            await makeBundle({ name: `week-${key}.tar.gz`, destination: WEEKLY_ARCHIVE_DIR,
+                start: bucket.start, end: weekEnd, inputs: bucket.inputs });
+            // Inputs are removed only after bundle creation, tar validation, and checksumming succeeded.
+            for (const input of bucket.inputs) {
+                if (input.source && input.name.startsWith('files/')) {
+                    const fileId = path.basename(input.name).split('-')[0];
+                    const file = DB.files[fileId];
+                    if (file?.expired) {
+                        const permanent = path.join(FILE_ARCHIVE_DIR, path.basename(input.path));
+                        fs.mkdirSync(FILE_ARCHIVE_DIR, { recursive: true, mode: 0o700 });
+                        if (!fs.existsSync(permanent)) fs.renameSync(input.path, permanent);
+                        const metaPath = `${input.path}.json`;
+                        if (fs.existsSync(metaPath)) fs.renameSync(metaPath, `${permanent}.json`);
+                        file.archivePath = permanent;
+                        delete file.archiveSource;
+                    }
+                } else if (input.name.startsWith('accounts/')) {
+                    // Account archive JSON is retained as the restore source; it contains only data
+                    // already removed from the active account store and is protected by mode 0600.
+                }
+            }
+        }
+
+        const monthStart = new Date(now);
+        monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
+        const closedMonthEnd = monthStart.getTime() - 1;
+        if (forceMonthly || closedMonthEnd >= 0) {
+            const weekly = fs.readdirSync(WEEKLY_ARCHIVE_DIR).filter(name => /^week-\d{4}-\d{2}-\d{2}\.tar\.gz$/.test(name));
+            const monthBuckets = new Map();
+            for (const name of weekly) {
+                const weekDate = new Date(name.slice(5, 15) + 'T00:00:00.000Z');
+                const monthKey = `${weekDate.getUTCFullYear()}-${String(weekDate.getUTCMonth() + 1).padStart(2, '0')}`;
+                const end = Date.UTC(weekDate.getUTCFullYear(), weekDate.getUTCMonth() + 1, 0, 23, 59, 59, 999);
+                if (!forceMonthly && end > now) continue;
+                if (!monthBuckets.has(monthKey)) monthBuckets.set(monthKey, { start: Date.UTC(weekDate.getUTCFullYear(), weekDate.getUTCMonth(), 1), end, inputs: [] });
+                monthBuckets.get(monthKey).inputs.push({ path: path.join(WEEKLY_ARCHIVE_DIR, name), name, source: 'weekly archive', timestamp: weekDate.getTime() });
+            }
+            for (const [monthKey, bucket] of monthBuckets) {
+                const result = await makeBundle({ name: `month-${monthKey}.tar.gz`, destination: MONTHLY_ARCHIVE_DIR,
+                    start: bucket.start, end: bucket.end, inputs: bucket.inputs });
+                if (result.manifest.archiveSha256 !== sha256File(result.path)) throw new Error('Monthly archive checksum mismatch');
+                for (const input of bucket.inputs) fs.rmSync(input.path, { force: true });
+                for (const input of bucket.inputs) fs.rmSync(`${input.path}.manifest.json`, { force: true });
+            }
+        }
+    })();
+    try { return await archiveRunPromise; }
+    finally { archiveRunPromise = null; }
+}
+
+async function runLifecycle(now = Date.now()) {
+    cleanupInvites(now);
+    purgeInactiveUsers(now);
+    expireCompletedFiles(now);
+    try { await runArchiveJobs(now); } catch { console.error('[ARCHIVE] Scheduled archive failed; will retry'); }
+}
+
+function createInvite(createdBy) {
+    const code = crypto.randomBytes(32).toString('base64url');
+    DB.invites[code] = { code, createdBy, createdAt: Date.now(), expiresAt: Date.now() + INVITE_TTL_MS };
+    return DB.invites[code];
+}
+
+function bearer(req) {
+    return (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+}
+
+function requireAdmin(req, res, next) {
+    const token = bearer(req);
+    const session = DB.adminSessions[token];
+    if (!session || session.expiresAt <= Date.now()) {
+        if (session) delete DB.adminSessions[token];
+        return res.status(401).json({ error: 'Administrator authentication required' });
+    }
+    req.adminUser = session.username;
     next();
 }
 
@@ -147,10 +434,13 @@ function cleanupStaleUploads(now = Date.now()) {
 cleanupStaleUploads();
 const uploadCleanupTimer = setInterval(cleanupStaleUploads, UPLOAD_CLEANUP_INTERVAL_MS);
 uploadCleanupTimer.unref?.();
+runLifecycle();
+const lifecycleTimer = setInterval(() => { runLifecycle(); }, LIFECYCLE_INTERVAL_MS);
+lifecycleTimer.unref?.();
 
 // --- API Endpoints ---
 
-// Login / Auto-Register
+// Existing accounts can sign in; new accounts require a single-use invitation.
 app.post('/api/login', createRateLimiter({
     windowMs: 15 * 60_000,
     limit: 10,
@@ -170,22 +460,33 @@ app.post('/api/login', createRateLimiter({
 
         const now = Date.now();
         let user = DB.users[username];
+        if (user && (user.deletedAt || now - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS)) {
+            deleteAccount(user.userId, 'inactive');
+            user = undefined;
+        }
 
         if (user) {
-            // Expiry ends sessions, never frees the username for account takeover.
             if (!passwordMatches(user.passwordHash, password)) {
                 console.warn('[AUTH] Login rejected (401): invalid password');
                 return res.status(401).json({ error: "Invalid password" });
             }
             user.passwordHash = hashPassword(password);
             user.lastLogin = now;
+            user.lastActivityAt = now;
         } else {
             if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username) || password.length < 8) {
                 console.warn('[AUTH] Login rejected (400): new-account credentials invalid');
                 return res.status(400).json({ error: 'New accounts need a 3–32 character username and password of at least 8 characters' });
             }
-            // New User
+            cleanupInvites(now);
+            const inviteCode = typeof req.body.inviteCode === 'string' ? req.body.inviteCode : '';
+            const invite = DB.invites[inviteCode];
+            if (!invite || invite.expiresAt <= now || (invite.createdBy !== 'admin' && !findUserById(invite.createdBy))) {
+                return res.status(400).json({ error: 'A valid invitation code is required' });
+            }
+            delete DB.invites[inviteCode];
             user = createNewUser(username, password);
+            user.invitedBy = invite.createdBy;
         }
 
         DB.users[username] = user;
@@ -211,8 +512,97 @@ app.post('/api/login', createRateLimiter({
     }
 });
 
-// Every API other than login requires a server-issued bearer token.
+app.post('/api/admin/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 10 }), (req, res) => {
+    const { username, password } = req.body || {};
+    if (!adminCredentials || typeof username !== 'string' || typeof password !== 'string' ||
+        username !== adminCredentials.username || !passwordMatches(adminCredentials.passwordHash, password)) {
+        return res.status(401).json({ error: 'Invalid administrator credentials' });
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+    DB.adminSessions[token] = { username, expiresAt };
+    res.json({ token, username, expiresAt });
+});
+
+app.use('/api/admin', requireAdmin);
+
+app.post('/api/admin/logout', (req, res) => {
+    delete DB.adminSessions[bearer(req)];
+    res.status(204).end();
+});
+
+app.post('/api/admin/invites', (req, res) => {
+    const count = req.body?.count === undefined ? 1 : Number(req.body.count);
+    if (!Number.isSafeInteger(count) || count < 1 || count > 1000) return res.status(400).json({ error: 'Invite count must be between 1 and 1000' });
+    res.json({ invites: Array.from({ length: count }, () => createInvite('admin')) });
+});
+
+app.get('/api/admin/accounts', (req, res) => {
+    const archived = new Map(Object.values(DB.archivedUsers).map(entry => [entry.user.userId, entry]));
+    for (const name of fs.readdirSync(ACCOUNT_ARCHIVE_DIR).filter(item => item.endsWith('.json'))) {
+        try {
+            const entry = JSON.parse(fs.readFileSync(path.join(ACCOUNT_ARCHIVE_DIR, name), 'utf8'));
+            if (!findUserById(entry.user.userId)) archived.set(entry.user.userId, entry);
+        } catch {}
+    }
+    res.json({ archived: [...archived.values()].filter(entry => !findUserById(entry.user.userId)).map(entry => ({ userId: entry.user.userId, username: entry.user.username, deletedAt: entry.deletedAt, reason: entry.reason })) });
+});
+
+app.get('/api/admin/archives', (req, res) => {
+    const archives = [];
+    for (const [tier, directory] of [['weekly', WEEKLY_ARCHIVE_DIR], ['monthly', MONTHLY_ARCHIVE_DIR]]) {
+        for (const name of fs.readdirSync(directory).filter(item => item.endsWith('.tar.gz'))) {
+            const archivePath = path.join(directory, name);
+            let manifest = null;
+            try { manifest = JSON.parse(fs.readFileSync(`${archivePath}.manifest.json`, 'utf8')); } catch {}
+            archives.push({ tier, name, size: fs.statSync(archivePath).size, sha256: sha256File(archivePath), manifest });
+        }
+    }
+    res.json({ archives });
+});
+
+app.post('/api/admin/archives/run', async (req, res) => {
+    try {
+        const force = { weekly: req.body?.forceWeekly === true, monthly: req.body?.forceMonthly === true };
+        const pending = archiveRunPromise;
+        await runArchiveJobs(Date.now(), force);
+        if (pending) await runArchiveJobs(Date.now(), force);
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Archive run failed; sources were retained for retry' });
+    }
+});
+
+app.get('/api/admin/archives/:tier/:name', (req, res) => {
+    if (!['weekly', 'monthly'].includes(req.params.tier) || path.basename(req.params.name) !== req.params.name || !req.params.name.endsWith('.tar.gz')) {
+        return res.status(400).json({ error: 'Invalid archive name' });
+    }
+    const directory = req.params.tier === 'weekly' ? WEEKLY_ARCHIVE_DIR : MONTHLY_ARCHIVE_DIR;
+    const archivePath = path.join(directory, req.params.name);
+    if (!fs.existsSync(archivePath)) return res.status(404).json({ error: 'Archive not found' });
+    res.download(archivePath, req.params.name);
+});
+
+app.post('/api/admin/accounts/:userId/restore', (req, res) => {
+    const result = restoreAccount(req.params.userId);
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ success: true, ...result });
+});
+
+// Every ordinary API other than login requires a user bearer token.
 app.use('/api', requireAuth);
+
+app.post('/api/invites', (req, res) => {
+    cleanupInvites();
+    const existing = Object.values(DB.invites).filter(invite => invite.createdBy === req.userId).length;
+    if (existing >= 2) return res.status(429).json({ error: 'You have no invitation slots available' });
+    res.json(createInvite(req.userId));
+});
+
+app.get('/api/invites', (req, res) => {
+    cleanupInvites();
+    res.json(Object.values(DB.invites).filter(invite => invite.createdBy === req.userId));
+});
 
 app.post('/api/logout', (req, res) => {
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -224,14 +614,88 @@ app.post('/api/logout', (req, res) => {
 });
 
 function createNewUser(username, password) {
+    const now = Date.now();
     return {
         userId: generateId('user'),
         username,
         passwordHash: hashPassword(password),
-        registerDate: Date.now(),
-        lastLogin: Date.now()
+        registerDate: now,
+        lastLogin: now,
+        lastActivityAt: now
     };
 }
+
+function relationKey(a, b) { return [a, b].sort().join(':'); }
+
+function deleteAccount(userId, reason = 'manual') {
+    const user = Object.values(DB.users).find(item => item.userId === userId);
+    if (!user) return false;
+    const existingPending = DB.pendingAccountArchives[userId];
+    if (user.deletedAt && !existingPending) return false;
+    const relations = existingPending?.relations || Object.fromEntries(Object.entries(DB.dmRelations).filter(([, relation]) => relation.requesterId === userId || relation.recipientId === userId));
+    const entry = existingPending || {
+        user: { ...user },
+        groupIds: DB.groups.filter(group => group.members.includes(userId)).map(group => group.id),
+        relations,
+        messages: DB.messages.filter(message => message.senderId === userId || message.targetId === userId),
+        deletedAt: Date.now(), reason
+    };
+    // Revoke access first. If disk archival fails, the account remains blocked and the
+    // pending snapshot is retried by the lifecycle worker.
+    user.deletedAt = entry.deletedAt;
+    for (const group of DB.groups) {
+        if (!group.members.includes(userId)) continue;
+        group.members = group.members.filter(memberId => memberId !== userId);
+        io.to(`group:${group.id}`).emit('chat:update', { type: 'member_removed', groupId: group.id, userId });
+    }
+    for (const [token, session] of Object.entries(DB.sessions)) {
+        if (session.userId === userId) delete DB.sessions[token];
+    }
+    for (const socket of io.sockets.sockets.values()) {
+        if (socket.userId === userId) socket.disconnect(true);
+    }
+    for (const [code, invite] of Object.entries(DB.invites)) if (invite.createdBy === userId) delete DB.invites[code];
+    for (const key of Object.keys(entry.relations || {})) delete DB.dmRelations[key];
+    DB.pendingAccountArchives[userId] = entry;
+
+    const archivePath = path.join(ACCOUNT_ARCHIVE_DIR, `${userId}.json`);
+    const tempArchivePath = `${archivePath}.tmp-${crypto.randomBytes(6).toString('hex')}`;
+    fs.writeFileSync(tempArchivePath, JSON.stringify(entry), { mode: 0o600 });
+    fs.renameSync(tempArchivePath, archivePath);
+    DB.archivedUsers[userId] = entry;
+    delete DB.pendingAccountArchives[userId];
+    if (DB.users[user.username]?.userId === userId) delete DB.users[user.username];
+    return true;
+}
+
+function restoreAccount(userId) {
+    let entry = DB.archivedUsers[userId];
+    if (!entry) {
+        try { entry = JSON.parse(fs.readFileSync(path.join(ACCOUNT_ARCHIVE_DIR, `${userId}.json`), 'utf8')); }
+        catch { return { error: 'Archived account not found', status: 404 }; }
+    }
+    if (DB.users[entry.user.username]) return { error: 'Username is already in use', status: 409 };
+    const user = { ...entry.user, lastActivityAt: Date.now() };
+    DB.users[user.username] = user;
+    DB.archivedUsers[userId] = entry;
+    for (const groupId of entry.groupIds || []) {
+        const group = DB.groups.find(item => item.id === groupId);
+        if (group && !group.members.includes(userId)) group.members.push(userId);
+    }
+    Object.assign(DB.dmRelations, entry.relations || {});
+    delete DB.archivedUsers[userId];
+    return { userId, username: user.username };
+}
+
+app.delete('/api/account', (req, res) => {
+    try {
+        deleteAccount(req.userId, 'manual');
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Account could not be archived' });
+    }
+});
+
 
 // Get User Chats (Public + Groups + Private)
 app.get('/api/chats', (req, res) => {
@@ -267,8 +731,47 @@ app.get('/api/chats', (req, res) => {
 function getUserName(userId) {
     // Slow lookup but fine for memory db
     const user = Object.values(DB.users).find(u => u.userId === userId);
-    return user ? user.username : userId;
+    if (user) return user.username;
+    return DB.archivedUsers[userId] || DB.pendingAccountArchives[userId] ? '已注銷用戶' : userId;
 }
+
+app.get('/api/dm-requests', (req, res) => {
+    const requests = Object.values(DB.dmRelations)
+        .filter(relation => relation.recipientId === req.userId && relation.status === 'pending')
+        .map(relation => {
+            const first = DB.messages.find(message => message.id === relation.requestMessageId);
+            return { userId: relation.requesterId, username: getUserName(relation.requesterId), firstMessage: first || null };
+        });
+    res.json(requests);
+});
+
+app.post('/api/dm-requests/:userId/:decision', (req, res) => {
+    const key = relationKey(req.userId, req.params.userId);
+    const relation = DB.dmRelations[key];
+    if (!relation || relation.recipientId !== req.userId || relation.status !== 'pending') {
+        return res.status(404).json({ error: 'Friend request not found' });
+    }
+    if (!['accept', 'reject'].includes(req.params.decision)) return res.status(400).json({ error: 'Invalid decision' });
+    relation.status = req.params.decision === 'accept' ? 'accepted' : 'rejected';
+    if (relation.status === 'accepted') {
+        const queued = DB.messages.filter(message => message.targetType === 'private' &&
+            message.senderId === relation.requesterId && message.targetId === relation.recipientId &&
+            message.id !== relation.requestMessageId);
+        for (const message of queued) io.to(`user:${relation.recipientId}`).emit('message:new', message);
+    } else {
+        const queued = DB.messages.filter(message => message.targetType === 'private' &&
+            message.senderId === relation.requesterId && message.targetId === relation.recipientId &&
+            message.id !== relation.requestMessageId);
+        for (const message of queued) {
+            message.sendFailed = true;
+            message.sendError = DM_FAILURE_TEXT;
+            io.to(`user:${relation.requesterId}`).emit('message:new', message);
+        }
+    }
+    io.to(`user:${relation.requesterId}`).emit('chat:update', { type: 'dm_request_decided', userId: req.userId });
+    io.to(`user:${relation.recipientId}`).emit('chat:update', { type: 'dm_request_decided', userId: relation.requesterId });
+    res.json({ success: true, status: relation.status });
+});
 
 app.post('/api/groups', (req, res) => {
     const { name } = req.body;
@@ -314,6 +817,9 @@ app.post('/api/groups/:id/members', (req, res) => {
         return res.status(404).json({ error: "User not found" });
     }
 
+    targetUser = findActiveUserById(targetUser.userId);
+    if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
     const userId = targetUser.userId;
     if (!group.members.includes(userId)) {
         group.members.push(userId);
@@ -343,6 +849,9 @@ app.get('/api/users/resolve', (req, res) => {
     if (!user) {
         return res.status(404).json({ error: "User not found" });
     }
+
+    user = findActiveUserById(user.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
 
     res.json({
         userId: user.userId,
@@ -381,7 +890,7 @@ app.post('/api/upload/init', (req, res) => {
     }
 
     // De-duplication check
-    const existingFile = Object.values(DB.files).find(f => f.hash === hash && f.size === size);
+    const existingFile = Object.values(DB.files).find(f => !f.expired && f.hash === hash && f.size === size);
     if (existingFile && userCanAccessFile(userId, existingFile.id)) {
         console.log(`[UPLOAD] Deduplication match: ${existingFile.id}`);
         return res.json({ fileId: existingFile.id, exists: true });
@@ -499,7 +1008,7 @@ app.post('/api/upload/complete', async (req, res) => {
         DB.files[fileId] = {
             id: fileId, hash: session.hash, originalName: session.originalName,
             size: totalBytes, mimeType: session.mimeType, path: finalPath,
-            createdBy: session.userId, createdAt: Date.now()
+            createdBy: session.userId, createdAt: Date.now(), expiresAt: Date.now() + FILE_RETENTION_MS
         };
         fs.rmSync(session.tempDir, { recursive: true, force: true });
         delete DB.uploads[uploadId];
@@ -535,13 +1044,19 @@ app.get('/api/files/:fileId', (req, res) => {
 
     if (!userCanAccessFile(req.userId, fileId)) return res.status(403).json({ error: 'File access denied' });
 
+    if (file.expired || Date.now() >= file.expiresAt) return res.status(410).json({ error: 'File expired' });
+
     if (!fs.existsSync(file.path)) {
         return res.status(404).json({ error: "Physical file missing" });
     }
 
+    DOWNLOADS_IN_PROGRESS.add(fileId);
+    const stream = fs.createReadStream(file.path);
+    stream.once('close', () => DOWNLOADS_IN_PROGRESS.delete(fileId));
+    stream.once('error', () => DOWNLOADS_IN_PROGRESS.delete(fileId));
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file.originalName).replace(/["\\\r\n]/g, '_')}"`);
-    fs.createReadStream(file.path).pipe(res);
+    stream.pipe(res);
 });
 
 
@@ -554,11 +1069,14 @@ app.get('/api/messages', (req, res) => {
     if (targetType === 'private') {
         if (!userId) return res.status(400).json({ error: "Missing userId for private messages" });
         // Bidirectional filter: (A->B or B->A)
+        const relation = DB.dmRelations[relationKey(userId, targetId)];
         msgs = DB.messages.filter(m =>
             m.targetType === 'private' && (
                 (m.senderId === userId && m.targetId === targetId) ||
                 (m.senderId === targetId && m.targetId === userId)
-            )
+            ) && (!relation || relation.status === 'accepted' || m.id === relation.requestMessageId ||
+                (relation.status === 'pending' && m.senderId === userId) ||
+                (relation.status === 'rejected' && m.sendFailed && m.senderId === userId))
         );
     } else {
         if (targetType === 'group' && !DB.groups.some(g => g.id === targetId && g.members.includes(userId))) {
@@ -578,8 +1096,9 @@ app.get('/api/messages', (req, res) => {
         if (m.fileId && DB.files[m.fileId]) {
             return {
                 ...m,
-                fileName: DB.files[m.fileId].originalName,
-                fileSize: DB.files[m.fileId].size
+                fileName: (DB.files[m.fileId].expired || Date.now() >= DB.files[m.fileId].expiresAt) ? '已過期' : DB.files[m.fileId].originalName,
+                fileSize: DB.files[m.fileId].size,
+                fileExpired: DB.files[m.fileId].expired || Date.now() >= DB.files[m.fileId].expiresAt
             };
         }
         return m;
@@ -596,6 +1115,12 @@ io.use((socket, next) => {
     const token = socket.handshake.auth && socket.handshake.auth.token;
     const session = token && DB.sessions[token];
     if (!session || session.expiresAt <= Date.now()) return next(new Error('Authentication required'));
+    const user = findUserById(session.userId);
+    if (!user || Date.now() - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+        if (user) { try { deleteAccount(user.userId, 'inactive'); } catch {} }
+        return next(new Error('Authentication required'));
+    }
+    user.lastActivityAt = Date.now();
     socket.userId = session.userId;
     socket.authToken = token;
     next();
@@ -610,22 +1135,29 @@ io.on('connection', (socket) => {
     DB.groups.filter(g => g.members.includes(socket.userId)).forEach(g => socket.join(`group:${g.id}`));
     socket.messageRate = { count: 0, resetAt: Date.now() + 60_000 };
 
-    socket.on('message:send', (msg) => {
+    socket.on('message:send', (msg, acknowledge) => {
+        const ack = typeof acknowledge === 'function' ? acknowledge : () => {};
         const activeSession = DB.sessions[socket.authToken];
         if (!activeSession || activeSession.expiresAt <= Date.now()) {
             socket.disconnect(true);
+            ack({ ok: false, error: 'Session expired' });
             return;
         }
+        const sender = findUserById(socket.userId);
+        if (!sender) { socket.disconnect(true); ack({ ok: false, error: 'Account deactivated' }); return; }
+        sender.lastActivityAt = Date.now();
+        purgeInactiveUsers();
         if (socket.messageRate.resetAt <= Date.now()) socket.messageRate = { count: 0, resetAt: Date.now() + 60_000 };
-        if (++socket.messageRate.count > 60) return;
+        if (++socket.messageRate.count > 60) { ack({ ok: false, error: 'Rate limit exceeded' }); return; }
         // msg: { senderId, targetType, targetId, content, fileId }
         if (!msg || msg.senderId !== socket.userId || typeof msg.targetId !== 'string' || msg.targetId.length > 128 ||
-            typeof msg.content !== 'string' || msg.content.length > 5000) return;
-        if (!['public', 'group', 'private'].includes(msg.targetType)) return;
-        if (msg.targetType === 'public' && msg.targetId !== 'public') return;
-        if (msg.targetType === 'group' && !DB.groups.some(g => g.id === msg.targetId && g.members.includes(socket.userId))) return;
-        if (msg.targetType === 'private' && !Object.values(DB.users).some(u => u.userId === msg.targetId)) return;
-        if (msg.fileId && !DB.files[msg.fileId]) return;
+            typeof msg.content !== 'string' || msg.content.length > 5000) { ack({ ok: false, error: 'Invalid message' }); return; }
+        if (!['public', 'group', 'private'].includes(msg.targetType)) { ack({ ok: false, error: 'Invalid target type' }); return; }
+        if (msg.targetType === 'public' && msg.targetId !== 'public') { ack({ ok: false, error: 'Invalid target' }); return; }
+        if (msg.targetType === 'group' && !DB.groups.some(g => g.id === msg.targetId && g.members.includes(socket.userId))) { ack({ ok: false, error: 'Group membership required' }); return; }
+        if (msg.targetType === 'private' && msg.targetId === socket.userId) { ack({ ok: false, error: 'Cannot message yourself' }); return; }
+        if (msg.targetType === 'private' && !findActiveUserById(msg.targetId)) { ack({ ok: false, error: 'Recipient account is unavailable' }); return; }
+        if (msg.fileId && (!DB.files[msg.fileId] || DB.files[msg.fileId].expired || Date.now() >= DB.files[msg.fileId].expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
         const fullMsg = {
             senderId: socket.userId,
             targetId: msg.targetId,
@@ -637,9 +1169,29 @@ io.on('connection', (socket) => {
         };
 
         // If fileId is present, ensure it's valid?
-        if (msg.fileId && !userCanAccessFile(socket.userId, msg.fileId)) return;
+        if (msg.fileId && !userCanAccessFile(socket.userId, msg.fileId)) { ack({ ok: false, error: 'File access denied' }); return; }
+
+        let relation;
+        let isFirstRequestMessage = false;
+        if (msg.targetType === 'private') {
+            const key = relationKey(socket.userId, msg.targetId);
+            relation = DB.dmRelations[key];
+            if (relation?.status === 'rejected') { ack({ ok: false, error: DM_FAILURE_TEXT, code: 'friend_request_not_accepted' }); return; }
+            if (relation?.status === 'pending') {
+                if (relation.requesterId !== socket.userId) { ack({ ok: false, error: DM_FAILURE_TEXT, code: 'friend_request_not_accepted' }); return; }
+                const pendingCount = DB.messages.filter(message => message.targetType === 'private' &&
+                    message.senderId === relation.requesterId && message.targetId === relation.recipientId &&
+                    message.id !== relation.requestMessageId).length;
+                if (pendingCount >= DM_PENDING_LIMIT) { ack({ ok: false, error: DM_FAILURE_TEXT, code: 'friend_request_not_accepted' }); return; }
+            } else if (!relation) {
+                relation = { requesterId: socket.userId, recipientId: msg.targetId, status: 'pending', createdAt: Date.now(), requestMessageId: null };
+                DB.dmRelations[key] = relation;
+                isFirstRequestMessage = true;
+            }
+        }
 
         DB.messages.push(fullMsg);
+        if (isFirstRequestMessage) relation.requestMessageId = fullMsg.id;
 
         console.log(`[MSG] ${socket.userId} -> ${msg.targetType}:${msg.targetId}`);
 
@@ -647,14 +1199,17 @@ io.on('connection', (socket) => {
         if (fullMsg.fileId && DB.files[fullMsg.fileId]) {
             fullMsg.fileName = DB.files[fullMsg.fileId].originalName;
             fullMsg.fileSize = DB.files[fullMsg.fileId].size;
+            fullMsg.fileExpired = false;
         }
 
         if (msg.targetType === 'public') io.emit('message:new', fullMsg);
         else if (msg.targetType === 'group') io.to(`group:${msg.targetId}`).emit('message:new', fullMsg);
+        else if (relation?.status === 'pending' && !isFirstRequestMessage) io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
         else {
             io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
             io.to(`user:${msg.targetId}`).emit('message:new', fullMsg);
         }
+        ack({ ok: true, messageId: fullMsg.id, pending: relation?.status === 'pending' && !isFirstRequestMessage });
     });
 
     socket.on('disconnect', () => {

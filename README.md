@@ -1,6 +1,6 @@
 # Temporary Chat
 
-A prototype chat application with a React/Vite browser UI and a Node.js/Express + Socket.IO server. It currently supports username/password login with auto-registration, bearer-token sessions, public/group/private conversations, exact username or ID lookup, and chunked file uploads. Application records are still memory-only, and important security/deployment work remains. It is **not safe for sensitive chats or public deployment**; see [Security and deployment](docs/SECURITY.md).
+A prototype chat application with a React/Vite browser UI and a Node.js/Express + Socket.IO server. New accounts require an invitation; existing users can create up to two active invites. Private conversations use message requests, completed files expire after seven days, inactive accounts are archived/deactivated, and a separate administrator console is available at `/admin`. Most application records and sessions are still memory-only, and important security/deployment work remains. It is **not safe for sensitive chats or public deployment**; see [Security and deployment](docs/SECURITY.md).
 
 ## Run locally
 
@@ -19,6 +19,8 @@ npm run dev
 ```
 
 Open the Vite URL shown in the UI terminal (normally `http://localhost:5173`). Vite proxies `/api` and `/socket.io` to the server at `127.0.0.1:3000`. The server stores users, groups, messages, sessions, and upload metadata in memory; restarting it clears those records and invalidates sessions. Uploaded bytes are written under `chat-server/uploads/`.
+
+New users need a one-use invitation code at sign-in/registration. The first administrator credential is provisioned locally in the ignored `chat-server/admin-auth.json` file as a salted password hash. Open `/admin` for invite generation, archived-account restoration, and archive downloads. In the current setup both Vite and the server bind to loopback; the existing Tailscale Serve mapping exposes the UI only to the Tailnet. The admin page additionally requires the administrator credential. See [Operations](docs/OPERATIONS.md) for lifecycle and access details.
 
 The UI package has `npm run lint` and `npm run build`. The server package has a focused security integration suite via `npm test`. See [Security and deployment](docs/SECURITY.md) for known limitations and [Operations](docs/OPERATIONS.md) for the current Tailscale setup and its limits.
 

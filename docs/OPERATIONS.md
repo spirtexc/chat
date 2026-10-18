@@ -12,7 +12,15 @@ cd chat-server && npm ci && npm start
 cd chat-ui && npm ci && npm run dev
 ```
 
-Expected defaults: backend `127.0.0.1:3000`, Vite `localhost:5173`. Vite proxies `/api` and `/socket.io` to the backend. The backend reads `HOST` and `PORT` (default `127.0.0.1` and `3000`); `CORS_ORIGINS` is a comma-separated list of exact HTTP(S) origins (default local Vite origins). Set it explicitly if the browser origin changes. `SESSION_TTL_MS` defaults to seven days. `UPLOAD_IDLE_TIMEOUT_MS` (one hour), `UPLOAD_MAX_LIFETIME_MS` (24 hours), and `UPLOAD_CLEANUP_INTERVAL_MS` (15 minutes) configure temporary upload cleanup. To stop either service, stop its terminal process. A backend restart clears users, groups, messages, sessions, file metadata, and active upload sessions; uploaded bytes on disk can remain orphaned.
+Expected defaults: backend `127.0.0.1:3000`, Vite `127.0.0.1:5173`. Both services bind to loopback; Vite proxies `/api` and `/socket.io` to the backend. The separate administrator console is at `/admin`; it uses the locally provisioned administrator credential and a separate bearer token. The current Tailscale Serve mapping exposes the UI to the Tailnet, so Tailnet members can reach the login page but must still authenticate as an administrator.
+
+The backend reads `HOST` and `PORT` (default `127.0.0.1` and `3000`); `CORS_ORIGINS` is a comma-separated list of exact HTTP(S) origins, including local Vite and the configured Tailnet URL by default. Set it explicitly if the browser origin changes. `CHAT_DATA_DIR` defaults to `chat-server/` and holds uploads, temporary chunks, and archive files. `SESSION_TTL_MS` defaults to seven days. `ACCOUNT_INACTIVITY_MS` defaults to seven days since the last authenticated activity; `LIFECYCLE_INTERVAL_MS` controls account/invite/file/archive maintenance (one minute by default). `INVITE_TTL_MS` defaults to three days and `FILE_RETENTION_MS` to seven days. `UPLOAD_IDLE_TIMEOUT_MS` (one hour), `UPLOAD_MAX_LIFETIME_MS` (24 hours), and `UPLOAD_CLEANUP_INTERVAL_MS` (15 minutes) configure temporary upload cleanup. Keep lifecycle defaults in production.
+
+The administrator password hash is kept in ignored `chat-server/admin-auth.json` with mode `0600`; do not add it to Git or copy it into docs. `ADMIN_USERNAME` and `ADMIN_PASSWORD` process environment variables override the local file. Admin sessions are in memory and expire after 12 hours. If neither credential source is present, admin sign-in is disabled.
+
+Completed uploads are moved to archive staging after seven days. Closed UTC calendar weeks are compressed into weekly tarballs; after a calendar month closes, its weekly bundles are merged into a monthly tarball. Manifests and sidecars include source times and SHA-256 checksums. Archive files are under `chat-server/archive/`; only admin APIs expose bundle listing/download. Archive jobs verify bundles before consuming weekly inputs and retain sources if compression fails. Account snapshots remain available for admin restoration. Because live app records are memory-only, these bundles are not a complete database backup or restart recovery plan.
+
+To stop either service, stop its terminal process. A backend restart clears users, groups, messages, sessions, file metadata, and active upload sessions; archive artifacts remain on disk but lost metadata cannot be fully reconstructed.
 
 Login rejections and login-handler errors are written to the backend terminal with an `[AUTH]` prefix. Logs record the failure category, not usernames, passwords, or session tokens. The login rate-limit rejection is logged the same way.
 
@@ -27,7 +35,7 @@ Backend security integration tests are available through `npm test` from `chat-s
 
 ## Existing Tailscale setup
 
-The handoff records a tailnet-only Tailscale Serve URL at `https://spi.tail380dbe.ts.net:8443/`, proxying to the local Vite server. Vite explicitly allows this hostname in `chat-ui/vite.config.js`. This requires both local development processes to remain running. The backend remains on loopback and is reached through Vite's proxy. The exact restart commands and Serve disable command are in [HANDOFF.md](../HANDOFF.md).
+The handoff records a tailnet-only Tailscale Serve URL at `https://spi.tail380dbe.ts.net:8443/`, proxying to the local Vite server. Vite explicitly allows this hostname and binds to loopback in `chat-ui/vite.config.js`; the backend also remains on loopback. This requires both local development processes to remain running. The exact restart commands and Serve disable command are in [HANDOFF.md](../HANDOFF.md).
 
 This is a development arrangement, not public hosting. Do not use Tailscale Funnel or expose the app publicly before addressing [security blockers](SECURITY.md).
 

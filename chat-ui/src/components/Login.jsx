@@ -4,6 +4,7 @@ import { authService } from '../services/auth';
 export default function Login({ onLoginSuccess }) {
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
+    const [inviteCode, setInviteCode] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
 
@@ -15,7 +16,7 @@ export default function Login({ onLoginSuccess }) {
         setError(null);
 
         try {
-            const session = await authService.login(username, password);
+            const session = await authService.login(username, password, inviteCode.trim());
             onLoginSuccess(session);
         } catch (err) {
             setError(err.message);
@@ -44,6 +45,18 @@ export default function Login({ onLoginSuccess }) {
                     </div>
 
                     <div className="input-group">
+                        <label htmlFor="inviteCode">Invitation code (new accounts)</label>
+                        <input
+                            id="inviteCode"
+                            type="text"
+                            value={inviteCode}
+                            onChange={(e) => setInviteCode(e.target.value)}
+                            placeholder="Required to register"
+                            autoComplete="off"
+                        />
+                    </div>
+
+                    <div className="input-group">
                         <label htmlFor="password">Password</label>
                         <input
                             id="password"
@@ -63,7 +76,7 @@ export default function Login({ onLoginSuccess }) {
                 </form>
 
                 <p className="login-footer">
-                    No account? One will be created automatically.
+                    New accounts require a one-use invitation code.
                 </p>
             </div>
 
