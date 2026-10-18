@@ -25,7 +25,7 @@ Backend security integration tests are available through `npm test` from `chat-s
 
 ## Existing Tailscale setup
 
-The handoff records a tailnet-only Tailscale Serve URL at `https://spi.tail380dbe.ts.net:8443/`, proxying to the local Vite server. This requires both local development processes to remain running. The backend remains on loopback and is reached through Vite's proxy. The exact restart commands and Serve disable command are in [HANDOFF.md](../HANDOFF.md).
+The handoff records a tailnet-only Tailscale Serve URL at `https://spi.tail380dbe.ts.net:8443/`, proxying to the local Vite server. Vite explicitly allows this hostname in `chat-ui/vite.config.js`. This requires both local development processes to remain running. The backend remains on loopback and is reached through Vite's proxy. The exact restart commands and Serve disable command are in [HANDOFF.md](../HANDOFF.md).
 
 This is a development arrangement, not public hosting. Do not use Tailscale Funnel or expose the app publicly before addressing [security blockers](SECURITY.md).
 
