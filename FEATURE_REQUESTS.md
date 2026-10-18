@@ -21,6 +21,18 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Commit:** `5f79b71` (server hardening and upload handling)
 - **Release:** _Not released._
 
+### Invitation, DM, account, file, and archive lifecycle
+
+- **Status:** Needs your verification
+- **Idea:** Add invite-only account creation, DM requests, account deletion/restore, seven-day file expiry, and protected two-tier archives.
+- **Your answers:** Account inactivity is measured from last authenticated activity. Admin operations use a separate page reachable only locally or over Tailscale. The Tailnet is the allowed network; administrator login uses the credentials supplied in chat.
+- **Agreed behavior:** Implement requirements 1–8 in the supplied lifecycle specification. Preserve existing any-member group invite behavior unless changed separately. Use UTC calendar weeks and months for weekly/monthly archive bundles. Delete inactive accounts after seven days without authenticated activity.
+- **Acceptance criteria:** Registration requires a one-use 3-day invite; user invite capacity is at most two active codes and returns on expiry; concurrent redemption is single-use. DM first-message request, accept/reject, five-message pending cap, generic send failure, and no-self-DM all work. Account deletion removes membership/sessions and socket access, invalidates inviter codes, preserves messages as “已注銷用戶”, archives private account data, and never auto-restores. Files expire seven days after completion, appear as “已過期”, move into protected archive, and return a clear expired response. Admin-only archive read/restore works. Weekly/monthly archives are manifest-backed, idempotent, and retry-safe. Allow/deny tests and the full test/syntax checks pass.
+- **Progress / blocker:** Implemented and verified locally. Backend tests (11), syntax check, frontend build, and targeted lint pass. The app remains unsuitable for public hosting until durable storage, cookie/CSRF migration, backups, and deployment hardening are addressed.
+- **Commit:** `2640eda` (local implementation; not released).
+- **Release:** Not released.
+
+
 ## Completed requests
 
 Move completed requests here after release, retaining their commit and release references. The user-facing change summary belongs in `CHANGELOG.md`.

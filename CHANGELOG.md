@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Add invite-only registration, DM requests, account archival/restore, seven-day file expiry, protected weekly/monthly archives, and a Tailnet/local-only administrator console. Commit: `2640eda`.
+
 - Add an incremental checkpointed watcher for new backend error-log entries and document its scheduled repair workflow. Commit: `314ae4f`.
 - Log login rejection categories, login-handler errors, and login rate limiting to the backend terminal without recording credentials. Commit: `77db5be`.
 - Allow the existing tailnet-only Tailscale Serve hostname in Vite so the app can be opened through its configured URL. Commit: `94efcc7`.
