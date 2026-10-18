@@ -33,7 +33,7 @@ const io = new Server(server, {
 
 app.use(cors({ origin: checkOrigin, methods: ['GET', 'POST'], allowedHeaders: ['Content-Type', 'Authorization'] }));
 
-function createRateLimiter({ windowMs, limit }) {
+function createRateLimiter({ windowMs, limit, onLimit }) {
     const buckets = new Map();
     let calls = 0;
     return (req, res, next) => {
@@ -53,6 +53,7 @@ function createRateLimiter({ windowMs, limit }) {
         res.setHeader('RateLimit-Reset', String(Math.ceil(bucket.resetAt / 1000)));
         if (bucket.count > limit) {
             res.setHeader('Retry-After', String(Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))));
+            onLimit?.();
             return res.status(429).json({ error: 'Too many requests; try again later' });
         }
         next();
@@ -150,14 +151,22 @@ uploadCleanupTimer.unref?.();
 // --- API Endpoints ---
 
 // Login / Auto-Register
-app.post('/api/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 10 }), (req, res) => {
+app.post('/api/login', createRateLimiter({
+    windowMs: 15 * 60_000,
+    limit: 10,
+    onLimit: () => console.warn('[AUTH] Login rejected (429): rate limit exceeded')
+}), (req, res) => {
     try {
         const { username, password } = req.body || {};
 
         if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+            console.warn('[AUTH] Login rejected (400): username or password missing');
             return res.status(400).json({ error: "Username and password are required" });
         }
-        if (username.length > 32 || password.length > 128) return res.status(400).json({ error: 'Credential length is invalid' });
+        if (username.length > 32 || password.length > 128) {
+            console.warn('[AUTH] Login rejected (400): credential length invalid');
+            return res.status(400).json({ error: 'Credential length is invalid' });
+        }
 
         const now = Date.now();
         let user = DB.users[username];
@@ -165,12 +174,14 @@ app.post('/api/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 10 }), 
         if (user) {
             // Expiry ends sessions, never frees the username for account takeover.
             if (!passwordMatches(user.passwordHash, password)) {
+                console.warn('[AUTH] Login rejected (401): invalid password');
                 return res.status(401).json({ error: "Invalid password" });
             }
             user.passwordHash = hashPassword(password);
             user.lastLogin = now;
         } else {
             if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username) || password.length < 8) {
+                console.warn('[AUTH] Login rejected (400): new-account credentials invalid');
                 return res.status(400).json({ error: 'New accounts need a 3–32 character username and password of at least 8 characters' });
             }
             // New User
@@ -195,7 +206,7 @@ app.post('/api/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 10 }), 
             expiresAt: now + EXPIRY_MS
         });
     } catch (err) {
-        console.error("[AUTH] Login failed");
+        console.error('[AUTH] Login failed (500):', err instanceof Error ? err.message : 'unknown error');
         res.status(500).json({ error: "Internal Server Error during login" });
     }
 });

@@ -4,6 +4,7 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Log login rejection categories, login-handler errors, and login rate limiting to the backend terminal without recording credentials.
 - Allow the existing tailnet-only Tailscale Serve hostname in Vite so the app can be opened through its configured URL. Commit: `94efcc7`.
 - Refreshed the handoff's observed runtime and Git state, noted the missing historical metadata-backup path, clarified remote tracking without a volatile ahead count, and documented exact per-user/global outstanding-upload quotas in the API guide. Commits: `d5ee9ab`, `e34b9ee`.
 - Replaced the default project entry point with a complete guide covering setup, product status, architecture, APIs/events, security blockers, operations, handoff, and the documentation-maintenance standard. Commit: `8545810`.

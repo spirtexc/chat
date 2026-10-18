@@ -14,6 +14,8 @@ cd chat-ui && npm ci && npm run dev
 
 Expected defaults: backend `127.0.0.1:3000`, Vite `localhost:5173`. Vite proxies `/api` and `/socket.io` to the backend. The backend reads `HOST` and `PORT` (default `127.0.0.1` and `3000`); `CORS_ORIGINS` is a comma-separated list of exact HTTP(S) origins (default local Vite origins). Set it explicitly if the browser origin changes. `SESSION_TTL_MS` defaults to seven days. `UPLOAD_IDLE_TIMEOUT_MS` (one hour), `UPLOAD_MAX_LIFETIME_MS` (24 hours), and `UPLOAD_CLEANUP_INTERVAL_MS` (15 minutes) configure temporary upload cleanup. To stop either service, stop its terminal process. A backend restart clears users, groups, messages, sessions, file metadata, and active upload sessions; uploaded bytes on disk can remain orphaned.
 
+Login rejections and login-handler errors are written to the backend terminal with an `[AUTH]` prefix. Logs record the failure category, not usernames, passwords, or session tokens. The login rate-limit rejection is logged the same way.
+
 Useful UI commands from `chat-ui/`:
 
 ```sh
