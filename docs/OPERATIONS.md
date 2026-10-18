@@ -38,3 +38,7 @@ This is a development arrangement, not public hosting. Do not use Tailscale Funn
 - Socket updates missing: check that Vite's `/socket.io` WebSocket proxy reaches the server.
 - User/messages disappear or login token stops working: expected after a backend restart with the current in-memory store; log in again. Uploaded file bytes may remain without their metadata.
 - Tailscale URL unavailable: verify Vite and backend are running and inspect the current Tailscale Serve mapping; do not change existing mappings for other apps.
+
+## Server error watch
+
+The Gateway automation **Chat server error monitor and repair** checks every 30 minutes for new backend entries in `chat-server/server_error.log`. It follows [`scripts/server-error-watch.md`](../scripts/server-error-watch.md), which documents the scan checkpoint and repair boundaries. The current server records unhandled request errors in this file; browser-console and Vite-only errors are not covered. The watcher leaves unresolved errors pending and reports blockers rather than discarding them.

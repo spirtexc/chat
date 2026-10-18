@@ -4,6 +4,7 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Add an incremental checkpointed watcher for new backend error-log entries and document its scheduled repair workflow.
 - Log login rejection categories, login-handler errors, and login rate limiting to the backend terminal without recording credentials. Commit: `77db5be`.
 - Allow the existing tailnet-only Tailscale Serve hostname in Vite so the app can be opened through its configured URL. Commit: `94efcc7`.
 - Refreshed the handoff's observed runtime and Git state, noted the missing historical metadata-backup path, clarified remote tracking without a volatile ahead count, and documented exact per-user/global outstanding-upload quotas in the API guide. Commits: `d5ee9ab`, `e34b9ee`.
