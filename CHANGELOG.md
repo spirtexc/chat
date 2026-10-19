@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Reorganize `/admin` into a responsive sidebar/workspace with archived-account search and restore, invitation generation/copy, searchable archive bundles and separate clearly unconnected website-record/Agent pages. Add honest data counts, operation feedback, duplicate-submit guards and expired-session logout recovery. Build/component lint and isolated Chromium UI checks passed; owner verification pending. Local-only; no push/deployment. Commit: `e3fda7b`.
+
 - Harden loopback runtime configuration and external administrator credential paths, remove identifying/debug backend logs, add a bounded health probe, and document private HTTPS/WSS, monitoring and recovery gates. Complete operational readiness remains blocked on durable storage/session decisions and live operator validation. Local-only; not deployed. Commit: `0a70b8e`.
 
 - Add invite-only registration, DM requests, account archival/restore, seven-day file expiry, protected weekly/monthly archives, and a Tailnet/local-only administrator console. Commit: `2640eda`.
