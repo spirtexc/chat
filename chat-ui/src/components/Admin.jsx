@@ -1,141 +1,207 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import './Admin.css';
 
 const api = '/api/admin';
+const pages = [
+  ['overview', 'Overview', 'Console summary'],
+  ['accounts', 'Archived accounts', 'Find and restore accounts'],
+  ['conversations', 'Conversation records', 'Website conversations'],
+  ['agent', 'Agent workspace', 'Talk with OpenClaw'],
+  ['invites', 'Registration invitations', 'Generate access codes'],
+  ['archives', 'Archive bundles', 'Weekly and monthly bundles'],
+];
+const date = value => value ? new Date(value).toLocaleString() : 'Not available';
+const bytes = value => {
+  if (!Number.isFinite(value)) return 'Not available';
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / 1024 ** 2).toFixed(1)} MB`;
+};
 
 export default function Admin() {
   const [credentials, setCredentials] = useState({ username: '', password: '' });
   const [session, setSession] = useState(null);
+  const [page, setPage] = useState('overview');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState('');
+  const operation = useRef(false);
+  const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState(null);
   const [count, setCount] = useState(1);
   const [invites, setInvites] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [archives, setArchives] = useState([]);
+  const [accountSearch, setAccountSearch] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [tier, setTier] = useState('all');
+  const [archiveId, setArchiveId] = useState('');
+  const token = session?.token;
 
-  const request = async (path, options = {}) => {
+  const request = useCallback(async (path, options = {}) => {
     const response = await fetch(`${api}${path}`, {
       ...options,
       headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(session ? { Authorization: `Bearer ${session.token}` } : {}), ...options.headers }
+        ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `Request failed (${response.status})`);
+      const failure = new Error(data.error || `Request failed (${response.status})`);
+      failure.status = response.status;
+      throw failure;
     }
     return response.status === 204 ? null : response.json();
-  };
+  }, [token]);
 
-  const refresh = async () => {
-    const [accountData, archiveData] = await Promise.all([
-      request('/accounts'), request('/archives')
-    ]);
-    setAccounts(accountData.archived || []);
-    setArchives(archiveData.archives || []);
-  };
+  const refresh = useCallback(async (signal) => {
+    setLoading(true);
+    try {
+      const [accountData, archiveData] = await Promise.all([
+        request('/accounts', { signal }), request('/archives', { signal }),
+      ]);
+      if (signal?.aborted) return;
+      setAccounts(accountData.archived || []);
+      setArchives(archiveData.archives || []);
+      setLoaded(true);
+      setUpdatedAt(Date.now());
+    } finally { if (!signal?.aborted) setLoading(false); }
+  }, [request]);
 
   useEffect(() => {
-    if (session) refresh().catch(err => setError(err.message));
-  // Session changes only when logging in or out.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
+    if (!token) return;
+    const controller = new AbortController();
+    refresh(controller.signal).catch(err => {
+      if (!controller.signal.aborted) setError(err.message);
+    });
+    return () => controller.abort();
+  }, [token, refresh]);
 
-  const login = async (event) => {
+  const perform = async (name, action) => {
+    if (operation.current) return;
+    operation.current = true;
+    setBusy(name); setError(''); setNotice('');
+    try { await action(); }
+    catch (err) { setError(err.message); }
+    finally { operation.current = false; setBusy(''); }
+  };
+
+  const login = event => {
     event.preventDefault();
-    setError('');
-    try {
-      const response = await fetch(`${api}/login`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(credentials)
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Login failed');
+    perform('login', async () => {
+      const data = await request('/login', { method: 'POST', body: JSON.stringify(credentials) });
       setSession(data);
       setCredentials(value => ({ ...value, password: '' }));
-    } catch (err) { setError(err.message); }
+    });
   };
-
-  const createInvites = async (event) => {
+  const logout = () => perform('logout', async () => {
+    let expired = false;
+    try { await request('/logout', { method: 'POST' }); }
+    catch (err) {
+      if (err.status !== 401) throw err;
+      expired = true;
+    }
+    setSession(null); setInvites([]); setAccounts([]); setArchives([]);
+    setLoaded(false); setLoading(false); setUpdatedAt(null); setPage('overview');
+    setAccountId(''); setArchiveId(''); setAccountSearch(''); setArchiveSearch(''); setTier('all');
+    setNotice(expired ? 'Your administrator session has expired. Sign in again.' : 'Signed out.');
+  });
+  const createInvites = event => {
     event.preventDefault();
-    try {
+    perform('invites', async () => {
       const data = await request('/invites', { method: 'POST', body: JSON.stringify({ count: Number(count) }) });
       setInvites(data.invites || []);
-      await navigator.clipboard?.writeText(data.invites.map(item => item.code).join('\n')).catch(() => {});
-      setError('');
-    } catch (err) { setError(err.message); }
+      setNotice(`Generated ${(data.invites || []).length} invitation codes. Copy them below.`);
+    });
   };
+  const copyInvites = () => perform('copy', async () => {
+    if (!navigator.clipboard?.writeText) throw new Error('Clipboard is unavailable. Select and copy the codes below manually.');
+    try { await navigator.clipboard.writeText(invites.map(item => item.code).join('\n')); }
+    catch { throw new Error('Could not copy. Select and copy the codes below manually.'); }
+    setNotice('Invitation codes copied.');
+  });
+  const restore = account => perform('restore', async () => {
+    await request(`/accounts/${encodeURIComponent(account.userId)}/restore`, { method: 'POST' });
+    setNotice(`Account ${account.username} restored.`);
+    await refresh();
+    setAccountId('');
+  });
+  const runArchives = () => perform('run', async () => {
+    await request('/archives/run', { method: 'POST', body: JSON.stringify({}) });
+    setNotice('Due archive jobs finished. If nothing was due, no new bundle was created.');
+    await refresh();
+  });
+  const downloadArchive = archive => perform('download', async () => {
+    const response = await fetch(`${api}/archives/${archive.tier}/${encodeURIComponent(archive.name)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Archive download failed (${response.status})`);
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url; link.download = archive.name;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice('Download requested in your browser.');
+  });
 
-  const restore = async (userId) => {
-    try {
-      await request(`/accounts/${encodeURIComponent(userId)}/restore`, { method: 'POST' });
-      await refresh();
-    } catch (err) { setError(err.message); }
-  };
-
-  const runArchives = async () => {
-    try {
-      await request('/archives/run', { method: 'POST', body: JSON.stringify({}) });
-      await refresh();
-    } catch (err) { setError(err.message); }
-  };
-
-  const downloadArchive = async (archive) => {
-    try {
-      const response = await fetch(`${api}/archives/${archive.tier}/${encodeURIComponent(archive.name)}`, {
-        headers: { Authorization: `Bearer ${session.token}` }
-      });
-      if (!response.ok) throw new Error('Archive download failed');
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(await response.blob());
-      link.href = url; link.download = archive.name; link.click(); URL.revokeObjectURL(url);
-    } catch (err) { setError(err.message); }
-  };
-
-  const logout = async () => {
-    try { await request('/logout', { method: 'POST' }); } catch { /* clear local admin session */ }
-    setSession(null); setInvites([]); setAccounts([]); setArchives([]);
-  };
+  const selectedAccount = accounts.find(item => item.userId === accountId);
+  const selectedArchive = archives.find(item => `${item.tier}/${item.name}` === archiveId);
+  const visibleAccounts = accounts.filter(item => `${item.username} ${item.userId}`.toLowerCase().includes(accountSearch.toLowerCase()));
+  const visibleArchives = archives.filter(item => (tier === 'all' || item.tier === tier) && item.name.toLowerCase().includes(archiveSearch.toLowerCase()));
+  const title = pages.find(item => item[0] === page);
+  const dataState = loading ? 'Loading records…' : !loaded ? 'Records could not be loaded. Use Refresh to retry.' : null;
 
   return (
-    <main style={{ minHeight: '100vh', padding: '2rem', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
-      <div style={{ maxWidth: 900, margin: '0 auto' }}>
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div><h1>Administration</h1><p>Separate administrator console · use locally or through the Tailnet.</p></div>
-          {session && <button onClick={logout}>Sign out</button>}
-        </header>
-        {error && <p role="alert" style={{ color: '#ef4444' }}>{error}</p>}
-        {!session ? (
-          <form onSubmit={login} style={{ display: 'grid', gap: '1rem', maxWidth: 360, marginTop: '3rem' }}>
-            <label>Administrator account<input required autoComplete="username" value={credentials.username} onChange={e => setCredentials({ ...credentials, username: e.target.value })} /></label>
-            <label>Password<input required type="password" autoComplete="current-password" value={credentials.password} onChange={e => setCredentials({ ...credentials, password: e.target.value })} /></label>
-            <button type="submit">Sign in</button>
-          </form>
-        ) : (
-          <div style={{ display: 'grid', gap: '2rem', marginTop: '2rem' }}>
-            <section>
-              <h2>Registration invitations</h2>
-              <form onSubmit={createInvites} style={{ display: 'flex', gap: '0.75rem' }}>
-                <label>Codes to create <input type="number" min="1" max="1000" value={count} onChange={e => setCount(e.target.value)} /></label>
-                <button type="submit">Generate</button>
-              </form>
-              {invites.map(invite => <p key={invite.code}><code>{invite.code}</code> · expires {new Date(invite.expiresAt).toLocaleString()}</p>)}
-            </section>
-            <section>
-              <h2>Archived accounts</h2>
-              {accounts.length === 0 ? <p>No archived accounts.</p> : accounts.map(account => (
-                <p key={account.userId}>{account.username} · {new Date(account.deletedAt).toLocaleString()} <button onClick={() => restore(account.userId)}>Restore</button></p>
-              ))}
-            </section>
-            <section>
-              <h2>Archives</h2>
-              <button onClick={runArchives}>Run due archive jobs</button>
-              {archives.length === 0 ? <p>No bundles yet.</p> : archives.map(archive => (
-                <p key={`${archive.tier}/${archive.name}`}>{archive.tier} · {archive.name} · SHA-256 {archive.sha256}
-                  <button onClick={() => downloadArchive(archive)}>Download</button>
-                </p>
-              ))}
-            </section>
-          </div>
-        )}
-      </div>
+    <main className={`admin-root ${session ? '' : 'admin-signed-out'}`}>
+      {!session ? <section className="admin-login admin-panel">
+        <span className="admin-eyebrow">ADMINISTRATION</span>
+        <h1>Welcome back</h1>
+        <p className="admin-muted">Sign in to the separate administrator console. Use locally or through the Tailnet.</p>
+        {error && <p className="admin-alert" role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        <form onSubmit={login} className="admin-form">
+          <label>Administrator account<input required autoComplete="username" value={credentials.username} onChange={e => setCredentials({ ...credentials, username: e.target.value })} /></label>
+          <label>Password<input required type="password" autoComplete="current-password" value={credentials.password} onChange={e => setCredentials({ ...credentials, password: e.target.value })} /></label>
+          <button disabled={!!busy} type="submit">{busy ? 'Signing in…' : 'Sign in'}</button>
+        </form>
+      </section> : <div className="admin-shell">
+        <aside className="admin-sidebar">
+          <a className="admin-brand" href="#admin-content">CHAT<span>Administration</span></a>
+          <nav aria-label="Administration pages">
+            {pages.map(([id, label]) => <button key={id} className={page === id ? 'admin-nav-active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{label}</button>)}
+          </nav>
+          <div className="admin-session"><strong>{session.username || 'Administrator'}</strong><span>Session ends {date(session.expiresAt)}</span><button className="admin-secondary" disabled={!!busy || loading} onClick={logout}>{busy === 'logout' ? 'Signing out…' : 'Sign out'}</button></div>
+        </aside>
+        <div className="admin-workspace" id="admin-content">
+          <header className="admin-header"><div><p className="admin-eyebrow">ADMIN CONSOLE</p><h1>{title[1]}</h1><p className="admin-muted">{title[2]}</p></div><button className="admin-secondary" disabled={!!busy || loading} onClick={() => perform('refresh', () => refresh())}>{loading ? 'Refreshing…' : 'Refresh'}</button></header>
+          <div className="admin-feedback" aria-live="polite">{error && <p className="admin-alert" role="alert">{error}</p>}{notice && <p className="admin-notice" role="status">{notice}</p>}</div>
+          {page === 'overview' && <>
+            <div className="admin-stats">
+              {[['Archived accounts', accounts.length, 'accounts'], ['Archive bundles', archives.length, 'archives'], ['Bundle storage', bytes(archives.reduce((sum, item) => sum + (Number(item.size) || 0), 0)), 'archives']].map(([label, value, destination]) => <button className="admin-stat" key={label} onClick={() => setPage(destination)}><span>{label}</span><strong>{loaded ? value : '—'}</strong><small>View records →</small></button>)}
+            </div>
+            <section className="admin-panel"><h2>Available tools</h2><p className="admin-muted">Counts describe only fetched archived accounts and archive bundles, not all users or total server storage.</p>{dataState && <p role="status">{dataState}</p>}<p className="admin-timestamp">Last successful refresh: {date(updatedAt)}</p><div className="admin-shortcuts"><button onClick={() => setPage('invites')}>Generate invitations</button><button className="admin-secondary" onClick={() => setPage('accounts')}>Review archived accounts</button></div></section>
+            <section className="admin-panel"><h2>Two separate conversation tools</h2><p>Website conversation records and OpenClaw agent conversations have separate pages. Neither is connected yet; no conversation data is available here.</p></section>
+          </>}
+          {page === 'accounts' && <>
+            <p className="admin-muted">This endpoint lists archived accounts only. It is not a directory of active users.</p>
+            <label className="admin-search">Search archived accounts<input type="search" placeholder="Username or account ID" value={accountSearch} onChange={e => setAccountSearch(e.target.value)} /></label>
+            {dataState && <p role="status">{dataState}</p>}
+            {loaded && <div className="admin-split"><section className="admin-panel"><h2>Accounts <span className="admin-badge">{visibleAccounts.length}</span></h2>{visibleAccounts.length ? <ul className="admin-records">{visibleAccounts.map(account => <li key={account.userId}><button className={`admin-record ${accountId === account.userId ? 'admin-record-selected' : ''}`} aria-pressed={accountId === account.userId} onClick={() => setAccountId(account.userId)}><strong>{account.username}</strong><span>{account.userId}</span><small>Archived {date(account.deletedAt)}</small></button></li>)}</ul> : <p className="admin-empty">{accounts.length ? 'No accounts match your search.' : 'No archived accounts.'}</p>}</section><section className="admin-panel admin-details"><h2>Account details</h2>{selectedAccount ? <><dl><dt>Username</dt><dd>{selectedAccount.username}</dd><dt>Account ID</dt><dd>{selectedAccount.userId}</dd><dt>Archived</dt><dd>{date(selectedAccount.deletedAt)}</dd><dt>Reason</dt><dd>{selectedAccount.reason || 'Not provided'}</dd></dl><button disabled={!!busy || loading} onClick={() => restore(selectedAccount)}>{busy === 'restore' ? 'Restoring…' : 'Restore account'}</button></> : <p className="admin-empty">Select an account to view details and restore it.</p>}</section></div>}
+          </>}
+          {(page === 'conversations' || page === 'agent') && <section className="admin-panel admin-unconnected"><span className="admin-badge">Not connected</span><h2>{page === 'conversations' ? 'Website conversation records' : 'OpenClaw agent conversations'}</h2><p>{page === 'conversations' ? 'A dedicated space for reviewing website conversations. Conversation listing, search, message content and attachments are not connected.' : 'A separate workspace for conversations with OpenClaw agents. Session listing, messages and execution status are not connected.'}</p><p className="admin-muted">{page === 'conversations' ? 'Administrator access to public, group and private conversations still needs a confirmed permission scope. No private conversation data is fetched.' : 'New-conversation and existing-session behavior still needs confirmation. No Gateway connection is made and no messages are sent.'}</p></section>}
+          {page === 'invites' && <section className="admin-panel"><h2>Generate registration invitations</h2><p className="admin-muted">Generated codes appear in this session only. Copy them before reloading or signing out.</p><form onSubmit={createInvites} className="admin-toolbar"><label>Number of codes<input required type="number" min="1" max="1000" step="1" value={count} onChange={e => setCount(e.target.value)} /></label><button disabled={!!busy} type="submit">{busy === 'invites' ? 'Generating…' : 'Generate codes'}</button></form>{invites.length ? <><div className="admin-section-heading"><h3>Latest generated codes ({invites.length})</h3><button className="admin-secondary" disabled={!!busy} onClick={copyInvites}>Copy codes</button></div><ul className="admin-invites">{invites.map(invite => <li key={invite.code}><code>{invite.code}</code><span>Expires {date(invite.expiresAt)}</span></li>)}</ul></> : <p className="admin-empty">No codes generated in this session.</p>}</section>}
+          {page === 'archives' && <>
+            <section className="admin-panel"><div className="admin-section-heading"><h2>Archive bundles, not a full backup</h2><button disabled={!!busy || loading} onClick={runArchives}>{busy === 'run' ? 'Running jobs…' : 'Run due archive jobs'}</button></div><p className="admin-muted">These weekly and monthly bundles contain retained archive material. They do not represent a complete application backup and this page does not provide full-system restoration.</p></section>
+            <div className="admin-toolbar"><label className="admin-search">Search bundles<input type="search" placeholder="Bundle filename" value={archiveSearch} onChange={e => setArchiveSearch(e.target.value)} /></label><label>Archive tier<select value={tier} onChange={e => setTier(e.target.value)}><option value="all">All tiers</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label></div>
+            {dataState && <p role="status">{dataState}</p>}
+            {loaded && <div className="admin-split"><section className="admin-panel"><h2>Bundles <span className="admin-badge">{visibleArchives.length}</span></h2>{visibleArchives.length ? <ul className="admin-records">{visibleArchives.map(archive => { const id = `${archive.tier}/${archive.name}`; return <li key={id}><button className={`admin-record ${archiveId === id ? 'admin-record-selected' : ''}`} aria-pressed={archiveId === id} onClick={() => setArchiveId(id)}><strong>{archive.name}</strong><span>{archive.tier} · {bytes(archive.size)}</span></button></li>; })}</ul> : <p className="admin-empty">{archives.length ? 'No bundles match your filters.' : 'No archive bundles yet.'}</p>}</section><section className="admin-panel admin-details"><h2>Bundle details</h2>{selectedArchive ? <><dl><dt>Filename</dt><dd>{selectedArchive.name}</dd><dt>Tier</dt><dd>{selectedArchive.tier}</dd><dt>Size</dt><dd>{bytes(selectedArchive.size)} ({selectedArchive.size} bytes)</dd><dt>SHA-256</dt><dd><code>{selectedArchive.sha256}</code></dd></dl><button disabled={!!busy || loading} onClick={() => downloadArchive(selectedArchive)}>{busy === 'download' ? 'Preparing download…' : 'Download bundle'}</button></> : <p className="admin-empty">Select a bundle to inspect its size and checksum or download it.</p>}</section></div>}
+          </>}
+        </div>
+      </div>}
     </main>
   );
 }

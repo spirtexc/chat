@@ -42,6 +42,10 @@ The filesystem archive layout is `chat-server/archive/{accounts,files,staging,we
 
 There is no database or migration layer. Users, groups, messages, sessions, and active uploads disappear when the server restarts. File/account archive artifacts are on disk, but lost message/file metadata and DM state are not reconstructed on restart. This is not a durable backup/restore system.
 
+## Administrator workspace
+
+The `/admin` console separates overview, archived-account management, registration invitations and archive browsing into navigation sections. Website conversation inspection and OpenClaw Agent chat have independent unavailable-state pages; neither is connected to a data source or Gateway. The UI reuses existing admin APIs and keeps the existing memory-only admin session. See [Administrator interface](ADMIN_UI.md) for data boundaries and review steps.
+
 ## Trust boundaries and limitations
 
 The browser is untrusted; the server uses distinct user/admin bearer tokens for protected HTTP requests and authenticated sockets. The admin console is under the same loopback-bound Vite app, which the existing Tailscale Serve mapping exposes only to the Tailnet; admin APIs also require the admin credential. The prototype is still not production-ready: user tokens remain JavaScript-accessible, limits/session storage are process-local, application data is volatile, and deployment hardening remains. See [Security](SECURITY.md) before exposing it publicly.

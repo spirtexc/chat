@@ -1,0 +1,28 @@
+# Administrator interface
+
+The separate `/admin` page uses `chat-ui/src/components/Admin.jsx` and scoped `Admin.css`. It keeps the existing administrator login and bearer token in React memory; reloading requires signing in again. This presentation update does not change authentication, network access or data-visibility permissions.
+
+## Navigation and data
+
+| Section | Available behavior | Limits |
+| --- | --- | --- |
+| Overview | Links to management sections; counts of fetched archived accounts, downloadable bundles and total bundle bytes | Not a total-user/activity dashboard, storage-capacity report or health monitor |
+| Account management | Search archived accounts by username/ID, inspect details and explicitly restore | Existing `/api/admin/accounts` supplies archived accounts only, not all active users; restoration may fail if the name is already taken |
+| Website conversation records | Separate unavailable-state page | No chat records are fetched; administrator conversation/attachment visibility still awaits an owner decision |
+| OpenClaw Agent workspace | Separate unavailable-state page | Not connected to Gateway; no messages are sent; existing-session access/continuation scope still awaits an owner decision |
+| Registration invitations | Generate one-use, three-day invitation codes and copy the displayed batch | Shows only the newly generated batch, not an inventory of all outstanding invitations |
+| Archives | Search filenames, filter weekly/monthly bundles, inspect size/checksum, download and run due archive jobs | Existing account/file bundles are not complete database/application backups; a successful due-job run may create no new bundles |
+
+The console uses responsive navigation and a scrollable workspace to accommodate the global chat UI's fixed-height layout. Lists have loading, empty, failure and action-feedback states. Unavailable features are visibly marked rather than populated with simulated records.
+
+## Existing API boundary
+
+The UI reuses `POST /api/admin/login`, `POST /api/admin/logout`, `GET /api/admin/accounts`, `POST /api/admin/accounts/:userId/restore`, `POST /api/admin/invites`, `GET /api/admin/archives`, `POST /api/admin/archives/run` and `GET /api/admin/archives/:tier/:name`. No new backend route or OpenClaw credentials are introduced. Contracts remain in [API](API.md).
+
+## Review
+
+Open `/admin` through the existing local/Tailscale development URL and sign in with the existing administrator account. Review desktop and narrow-screen navigation, overview labels, archived-account and bundle searches, and the separate unavailable pages. Existing data-changing actions still operate on the real backend; use them intentionally.
+
+Verification outcomes are recorded under the corresponding entry in [Feature requests](../FEATURE_REQUESTS.md). Automated fixture-based browser checks, when recorded there, exercise frontend behavior using isolated synthetic API responses, not the real administrator's credentials or live account/archive mutations. They do not establish real-account authentication or production readiness.
+
+See [Product](PRODUCT.md), [Architecture](ARCHITECTURE.md) and [Security](SECURITY.md) for existing behavior and unresolved launch blockers.

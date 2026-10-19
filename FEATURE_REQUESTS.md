@@ -4,6 +4,16 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Admin interface navigation and data presentation
+
+- **Status:** Needs your verification
+- **Your answers:** Owner approved the proposed left navigation / right workspace layout, with website conversation records and OpenClaw agent chat as separate sections.
+- **Behavior summary:** Reorganize the existing administrator console only; preserve authentication and existing invitation, archived-account restoration and bundle-download behavior. Use existing React/CSS without adding a dashboard library. Provide overview links, searchable archived-account and archive lists, responsive navigation, loading/error/empty states and explicit unavailable states for unconnected features.
+- **Acceptance criteria:** Overview counts describe only fetched archived accounts/bundles, not all users or a complete backup. Existing actions remain functional with busy/feedback states. Conversation records and Agent workspace have separate clearly marked not-yet-connected pages; no simulated messages, Gateway connection or expanded data visibility. Mobile can scroll and use navigation. Build and component lint pass. No push/deploy or backend restart.
+- **Scope boundary:** The material permission and session-continuation questions in the two independent requests below remain pending; this approval is for presentation, not those backend behaviors.
+- **Verification:** Production build and component-scoped ESLint passed. Disposable Chromium API-fixture checks covered navigation, separate unavailable tools, account search/details and restore success/409, archive filters/details/null manifests/download success/error, invite duplicate prevention/error recovery, refresh failure/retry, and logout expiry/network/5xx behavior. Desktop and 390px/320px mobile layouts were visually inspected with no page-wide horizontal overflow or uncaught browser errors. Fixtures intercepted all API calls; no real admin credentials or live account/archive mutations were used. Local and Tailnet `/admin` returned 200; unauthenticated real admin API returned 401. Real administrator login/actions remain for owner verification. Temporary QA artifacts: `/tmp/chat-admin-ui-qa/`.
+- **Commit / release:** Not committed or released.
+
 ### Deployment hardening and operational readiness
 
 - **Status:** Blocked
