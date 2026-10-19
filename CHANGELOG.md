@@ -4,7 +4,7 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
-- Auto-dismiss administrator success notices after five seconds and clear them across navigation; add admin-only masked invitation history with generator/timestamps/status, opt-in expired codes and periodic/manual refresh. Preserve code copying, single-use redemption and quotas. Build/lint, lifecycle and isolated browser checks passed; live backend restart awaits owner approval because existing data is memory-only. Commit: `2534274`.
+- Auto-dismiss administrator success notices after five seconds and clear them across navigation; add admin-only masked invitation history with generator/timestamps/status, opt-in expired codes and periodic/manual refresh. Preserve code copying, single-use redemption and quotas. Build/lint, lifecycle and isolated browser checks passed; private preview backend restarted after owner approval of its memory-only data reset; real admin UI verification remains pending. Commit: `2534274`.
 
 - Add private same-account `user:login` and `user:expired` realtime notifications, refresh existing tabs on login, and clear local chat/session state before account-deactivation disconnect. Document live-only contracts and add protocol/client subscription tests. Local-only; no deployment. Commit: `43cc0c4`.
 
