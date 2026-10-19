@@ -1,0 +1,17 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { sortInvitations } from '../src/utils/invitations.js';
+
+test('invitation timestamps sort numerically without mutating inventory', () => {
+  const rows = [{ id: 'b', createdAt: 100, expiresAt: 900 }, { id: 'a', createdAt: 20, expiresAt: 1000 }];
+  assert.deepEqual(sortInvitations(rows, { field: 'createdAt', direction: 'ascending' }).map(x => x.id), ['a', 'b']);
+  assert.deepEqual(sortInvitations(rows, { field: 'expiresAt', direction: 'descending' }).map(x => x.id), ['a', 'b']);
+  assert.equal(rows[0].id, 'b');
+});
+test('text fields sort in both directions with stable identity ties', () => {
+  for (const field of ['codePreview', 'createdBy', 'status']) {
+    const rows = [{ id: 'b', [field]: 'Zulu' }, { id: 'c', [field]: 'Alpha' }, { id: 'a', [field]: 'Alpha' }];
+    assert.deepEqual(sortInvitations(rows, { field, direction: 'ascending' }).map(x => x.id), ['a', 'c', 'b']);
+    assert.deepEqual(sortInvitations(rows, { field, direction: 'descending' }).map(x => x.id), ['b', 'a', 'c']);
+  }
+});

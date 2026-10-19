@@ -553,9 +553,17 @@ app.get('/api/admin/invites', (req, res) => {
     const invites = Object.values(DB.inviteHistory).map(invite => ({
         ...invite,
         status: invite.redeemedAt ? 'redeemed' : invite.revokedAt ? 'revoked' : invite.expiresAt <= now ? 'expired' : 'active',
-    })).filter(invite => req.query.includeExpired === 'true' || invite.status !== 'expired')
+    })).filter(invite => req.query.includeUnusable === 'true' || req.query.includeExpired === 'true' || invite.status === 'active')
         .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
     res.set('Cache-Control', 'no-store').json({ invites });
+});
+
+// Retrieve only the requested token; never include full codes in inventory responses.
+app.get('/api/admin/invites/:id/code', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const entry = Object.entries(DB.inviteHistory).find(([, invite]) => invite.id === req.params.id);
+    if (!entry) return res.status(404).json({ error: 'Invitation not found' });
+    res.json({ code: entry[0] });
 });
 
 app.get('/api/admin/accounts', (req, res) => {

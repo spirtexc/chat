@@ -372,8 +372,8 @@ test('administrator invitation inventory masks tokens and retains redeemed, expi
     try {
         assert.equal((await fetch(`${baseUrl}/api/admin/invites`)).status, 401);
         const admin = await adminLogin(baseUrl);
-        const list = async (includeExpired = false) => {
-            const response = await fetch(`${baseUrl}/api/admin/invites?includeExpired=${includeExpired}`, { headers: admin });
+        const list = async (includeUnusable = false) => {
+            const response = await fetch(`${baseUrl}/api/admin/invites?includeUnusable=${includeUnusable}`, { headers: admin });
             assert.equal(response.status, 200);
             assert.equal(response.headers.get('cache-control'), 'no-store');
             return (await response.json()).invites;
@@ -388,15 +388,26 @@ test('administrator invitation inventory masks tokens and retains redeemed, expi
         assert.equal(JSON.stringify(rows).includes(code), false);
         assert.equal(Object.hasOwn(rows[0], 'code'), false);
         const id = rows[0].id;
+        const copyUrl = `${baseUrl}/api/admin/invites/${id}/code`;
+        assert.equal((await fetch(copyUrl)).status, 401);
+        const copied = await fetch(copyUrl, { headers: admin });
+        assert.equal(copied.status, 200);
+        assert.equal(copied.headers.get('cache-control'), 'no-store');
+        assert.equal((await copied.json()).code, code);
+        assert.equal((await fetch(`${baseUrl}/api/admin/invites/missing/code`, { headers: admin })).status, 404);
         const owner = await signup(baseUrl, 'history_owner', 'lifecycle-pass-1', code);
         assert.equal(owner.response.status, 200);
         assert.equal((await fetch(`${baseUrl}/api/admin/invites`, { headers: auth(owner.data) })).status, 401);
         const ownInvite = await (await fetch(`${baseUrl}/api/invites`, { method: 'POST', headers: auth(owner.data) })).json();
-        rows = await list();
+        assert.equal((await fetch(copyUrl, { headers: auth(owner.data) })).status, 401);
+        assert.equal((await list()).some(row => row.id === id), false, 'redeemed hidden by default');
+        rows = await list(true);
         assert.equal(rows.find(row => row.id === id).status, 'redeemed');
+        assert.equal((await (await fetch(copyUrl, { headers: admin })).json()).code, code, 'redeemed code can still be copied');
         assert.equal(rows.find(row => row.codePreview === `${ownInvite.code.slice(0, 3)}…${ownInvite.code.slice(-3)}`).createdBy, 'history_owner');
         assert.equal((await fetch(`${baseUrl}/api/account`, { method: 'DELETE', headers: auth(owner.data) })).status, 200);
-        rows = await list();
+        assert.equal((await list()).some(row => row.status !== 'active'), false, 'revoked hidden by default');
+        rows = await list(true);
         assert.ok(rows.some(row => row.status === 'revoked'));
         assert.equal((await signup(baseUrl, 'revoked_history', 'lifecycle-pass-1', ownInvite.code)).response.status, 400);
         const unused = await issueAdminInvite(baseUrl, admin);
@@ -404,8 +415,9 @@ test('administrator invitation inventory masks tokens and retains redeemed, expi
         await new Promise(resolve => setTimeout(resolve, 1650));
         rows = await list();
         assert.equal(rows.some(row => row.id === unusedRow.id), false, 'expired hidden by default after cleanup');
-        assert.equal(rows.find(row => row.id === id).status, 'redeemed', 'redeemed remains redeemed after original expiry');
+        assert.equal(rows.length, 0, 'all unusable rows hidden by default');
         rows = await list(true);
+        assert.equal(rows.find(row => row.id === id).status, 'redeemed', 'redeemed remains redeemed after original expiry');
         assert.equal(rows.find(row => row.id === unusedRow.id).status, 'expired');
         assert.equal(rows.find(row => row.id === unusedRow.id).createdAt, unusedRow.createdAt);
         assert.equal((await signup(baseUrl, 'expired_history', 'lifecycle-pass-1', unused)).response.status, 400);
