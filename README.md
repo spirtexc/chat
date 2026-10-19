@@ -35,6 +35,7 @@ You can ask an agent for a feature in plain language—no need to choose files o
 - [HTTP and Socket.IO interface](docs/API.md)
 - [Security and deployment constraints](docs/SECURITY.md)
 - [Local operations and troubleshooting](docs/OPERATIONS.md)
+- [Deployment hardening, monitoring and recovery limits](docs/DEPLOYMENT_READINESS.md)
 - [Handoff notes](HANDOFF.md)
 
 ## Documentation and contribution rules

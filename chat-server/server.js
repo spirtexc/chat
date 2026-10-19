@@ -11,16 +11,10 @@ const { promisify } = require('util');
 const runFile = promisify(execFile);
 
 const app = express();
+app.disable('x-powered-by');
 const server = http.createServer(app);
-const configuredOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,https://spi.tail380dbe.ts.net:8443')
-    .split(',').map(origin => origin.trim()).filter(Boolean);
-for (const origin of configuredOrigins) {
-    let parsed;
-    try { parsed = new URL(origin); } catch { throw new Error(`Invalid CORS origin: ${origin}`); }
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin) {
-        throw new Error(`CORS_ORIGINS entries must be exact HTTP(S) origins: ${origin}`);
-    }
-}
+const config = require('./runtime-config').readConfig();
+const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
 function checkOrigin(origin, callback) {
     if (!origin || allowedOrigins.has(origin)) return callback(null, true);
@@ -66,8 +60,14 @@ function createRateLimiter({ windowMs, limit, onLimit }) {
 app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300 }));
 app.use(express.json({ limit: '32kb' }));
 
+// Liveness only: not a durability, archive, ingress or capacity guarantee.
+app.get('/healthz', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ status: 'ok' });
+});
+
 // --- Storage Setup ---
-const DATA_DIR = path.resolve(process.env.CHAT_DATA_DIR || __dirname);
+const DATA_DIR = config.dataDir;
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const TEMP_DIR = path.join(DATA_DIR, 'temp_uploads');
 const ARCHIVE_DIR = path.join(DATA_DIR, 'archive');
@@ -77,7 +77,7 @@ const STAGING_DIR = path.join(ARCHIVE_DIR, 'staging');
 const WEEKLY_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'weekly');
 const MONTHLY_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'monthly');
 const DOWNLOADS_IN_PROGRESS = new Set();
-const ADMIN_AUTH_PATH = path.join(__dirname, 'admin-auth.json');
+const ADMIN_AUTH_PATH = config.adminAuthPath;
 
 for (const directory of [UPLOAD_DIR, TEMP_DIR, ARCHIVE_DIR, ACCOUNT_ARCHIVE_DIR, FILE_ARCHIVE_DIR,
     STAGING_DIR, WEEKLY_ARCHIVE_DIR, MONTHLY_ARCHIVE_DIR]) {
@@ -507,7 +507,7 @@ app.post('/api/login', createRateLimiter({
             expiresAt: now + EXPIRY_MS
         });
     } catch (err) {
-        console.error('[AUTH] Login failed (500):', err instanceof Error ? err.message : 'unknown error');
+        console.error('[AUTH] Login failed (500)');
         res.status(500).json({ error: "Internal Server Error during login" });
     }
 });
@@ -786,7 +786,7 @@ app.post('/api/groups', (req, res) => {
     DB.groups.push(newGroup);
     io.in(`user:${creatorId}`).socketsJoin(`group:${newGroup.id}`);
 
-    console.log(`[CHAT] Group created: ${newGroup.id} by ${creatorId}`);
+    console.log('[CHAT] Group created');
 
     // Notify creator (and potentially others if we had widespread broadcasting)
     io.to(`user:${creatorId}`).emit('chat:update', { type: 'group_created', group: newGroup });
@@ -892,7 +892,7 @@ app.post('/api/upload/init', (req, res) => {
     // De-duplication check
     const existingFile = Object.values(DB.files).find(f => !f.expired && f.hash === hash && f.size === size);
     if (existingFile && userCanAccessFile(userId, existingFile.id)) {
-        console.log(`[UPLOAD] Deduplication match: ${existingFile.id}`);
+        console.log('[UPLOAD] Deduplication match');
         return res.json({ fileId: existingFile.id, exists: true });
     }
 
@@ -917,7 +917,7 @@ app.post('/api/upload/init', (req, res) => {
         lastActivityAt: Date.now()
     };
 
-    console.log(`[UPLOAD] Init: ${size} bytes -> ID: ${uploadId}`);
+    console.log('[UPLOAD] Initialized');
     res.json({ uploadId, exists: false });
 });
 
@@ -1053,7 +1053,12 @@ app.get('/api/files/:fileId', (req, res) => {
     DOWNLOADS_IN_PROGRESS.add(fileId);
     const stream = fs.createReadStream(file.path);
     stream.once('close', () => DOWNLOADS_IN_PROGRESS.delete(fileId));
-    stream.once('error', () => DOWNLOADS_IN_PROGRESS.delete(fileId));
+    stream.once('error', () => {
+        DOWNLOADS_IN_PROGRESS.delete(fileId);
+        console.error('[FILES] Download stream failed');
+        if (!res.headersSent) res.status(500).json({ error: 'Download unavailable' });
+        else res.destroy();
+    });
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file.originalName).replace(/["\\\r\n]/g, '_')}"`);
     stream.pipe(res);
@@ -1127,7 +1132,7 @@ io.use((socket, next) => {
 });
 
 io.on('connection', (socket) => {
-    console.log('User connected:', socket.id);
+    console.log('User connected');
     const activeSession = DB.sessions[socket.authToken];
     const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, activeSession.expiresAt - Date.now()));
     expiryTimer.unref?.();
@@ -1193,7 +1198,7 @@ io.on('connection', (socket) => {
         DB.messages.push(fullMsg);
         if (isFirstRequestMessage) relation.requestMessageId = fullMsg.id;
 
-        console.log(`[MSG] ${socket.userId} -> ${msg.targetType}:${msg.targetId}`);
+        // Do not log conversation identities or contents.
 
         // Inject file meta for broadcast
         if (fullMsg.fileId && DB.files[fullMsg.fileId]) {
@@ -1226,14 +1231,15 @@ app.use((err, req, res, next) => {
     const errorMsg = '[SERVER] Unhandled request error\n';
     console.error('[SERVER] Unhandled request error');
     try {
-        fs.appendFileSync(path.join(__dirname, 'server_error.log'), errorMsg);
+        fs.appendFileSync(path.join(__dirname, 'server_error.log'), errorMsg, { mode: 0o600 });
     } catch (e) { /* ignore log write error */ }
 
+    if (res.headersSent) return res.destroy();
     res.status(500).json({ error: "Internal Server Error" });
 });
 
-const PORT = Number(process.env.PORT) || 3000;
-const HOST = process.env.HOST || '127.0.0.1';
+const PORT = config.port;
+const HOST = config.host;
 server.listen(PORT, HOST, () => {
     console.log(`Server running on port ${PORT}`);
 });

@@ -47,12 +47,18 @@ These items remain open. Do not expose the app publicly until the applicable ite
 
 ### P2 — deployment and operational readiness
 
+Local hardening now validates loopback listener/ports/origins, removes the machine-specific default origin, supports an external admin hash path, strips identifying/debug log details, and supplies a non-sensitive liveness probe. See [operational readiness and recovery limits](DEPLOYMENT_READINESS.md). Full readiness remains blocked on durable storage/restore, session decisions, actual TLS/WSS verification, and operator monitoring/alert setup; no deployment performed.
+
+
 - [ ] **Configure deployment security:** HTTPS/WSS, environment-based origins and secrets, non-debug error handling, safe logs, monitoring/alerting, backups, and recovery steps.
   - Verify: deployment rejects plaintext external traffic where applicable; secrets are not in source/logs; error responses expose no internals; restore and incident steps are documented.
 - [ ] **Run a full security review** of dependencies, data flows, authorization, privacy, and deployment configuration; resolve findings and document residual risks.
   - Verify: record review scope, findings, fixes, and explicit residual-risk acceptance before any public launch.
 
 ## Verification status
+
+Deployment-hardening checks on 2026-10-19: focused operations tests 2/2 passed; full isolated serial backend suite 16 passes plus the same 2 executing failing authorization TODO reproductions (18 total, exit 0). Syntax checks passed. [Commands, runtime-inspection results and unverified gates](DEPLOYMENT_READINESS.md#verification-performed). No deployment, UI test, complete restore, live TLS/WSS or alert-delivery verification performed.
+
 
 Last checked: 2026-10-18.
 

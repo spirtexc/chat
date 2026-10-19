@@ -2,7 +2,7 @@
 
 This is the current interface implemented by `chat-server/server.js` and used by the UI service wrappers. It describes behavior, not a security certification. Ordinary protected requests use `Authorization: Bearer <user-token>`; admin endpoints use a separate `Authorization: Bearer <admin-token>`. Socket.IO uses `auth: { token }` during connection. Both session types are process-memory sessions and are invalidated by server restart or logout. See [Security](SECURITY.md) for remaining risks.
 
-All API routes are under `/api`. JSON requests use `application/json`; upload chunks are sent as raw binary bodies. The server applies a 32 KiB JSON body limit, an IP-based API limit of 300 requests/minute, and a login limit of 10 requests/15 minutes. These counters are in memory and use the direct peer IP.
+Application API routes are under `/api`. The operational liveness endpoint `GET /healthz` is outside that prefix, unauthenticated, returns `{ "status": "ok" }` with `Cache-Control: no-store`, and is not a durability/readiness check. JSON requests use `application/json`; upload chunks are sent as raw binary bodies. The server applies a 32 KiB JSON body limit, an IP-based API limit of 300 requests/minute, and a login limit of 10 requests/15 minutes. These counters are in memory and use the direct peer IP.
 
 ## HTTP endpoints
 
