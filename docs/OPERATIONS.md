@@ -37,6 +37,19 @@ Backend security integration tests are available through `npm test` from `chat-s
 
 The handoff records a tailnet-only Tailscale Serve URL at `https://spi.tail380dbe.ts.net:8443/`, proxying to the local Vite server. Vite explicitly allows this hostname and binds to loopback in `chat-ui/vite.config.js`; the backend also remains on loopback. This requires both local development processes to remain running. The exact restart commands and Serve disable command are in [HANDOFF.md](../HANDOFF.md).
 
+### Restart this Tailnet preview
+
+The private, owner-readable `/home/spi/.config/chat/preview.env` includes the exact `https://spi.tail380dbe.ts.net:8443` origin alongside local development origins. Node does not auto-load `.env`; use this configuration explicitly:
+
+```sh
+cd /home/spi/chat/chat-server
+node --env-file=/home/spi/.config/chat/preview.env server.js
+```
+
+Start Vite separately with `npm run dev -- --host 127.0.0.1 --strictPort` from `chat-ui/`. Keep these long-running processes in persistent host terminals/process sessions. Plain `npm start` uses local-only default origins and will reject Tailnet browser requests with `Origin not allowed`. Do not replace exact-origin checks with a wildcard or rewrite the browser Origin in the proxy. No Tailscale mapping changes are needed.
+
+Verification on 2026-10-19: Tailnet `/admin` returned 200; protected admin API via HTTPS and the local Vite proxy returned 401 (authentication required) with the correct allow-origin header; an untrusted origin returned 403. Both listeners remained loopback. Real administrator login remains for owner verification.
+
 This is a development arrangement, not public hosting. Do not use Tailscale Funnel or expose the app publicly before addressing [security blockers](SECURITY.md).
 
 ## Common checks

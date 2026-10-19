@@ -4,6 +4,12 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Repair Tailnet administrator preview origin rejection
+
+- **Status:** Needs your verification
+- **Behavior / acceptance criteria:** Existing Tailnet admin URL must reach authenticated APIs without `Origin not allowed`; retain exact-origin restrictions, loopback listeners and admin authentication.
+- **Outcome:** Started stopped preview services with explicit private origin configuration; documented reproducible restart command. HTTPS page 200, unauthenticated API 401 with correct CORS origin, untrusted origin 403. No Tailscale mapping changes, push or public deployment. Real admin login awaits owner verification.
+
 ### Admin interface navigation and data presentation
 
 - **Status:** Needs your verification
