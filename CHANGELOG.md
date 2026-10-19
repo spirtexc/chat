@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Add private same-account `user:login` and `user:expired` realtime notifications, refresh existing tabs on login, and clear local chat/session state before account-deactivation disconnect. Document live-only contracts and add protocol/client subscription tests. Local-only; no deployment. Commit: `43cc0c4`.
+
 - Restore the Tailnet administrator preview using explicit exact-origin runtime configuration; document restart commands. HTTPS admin page and authentication/origin boundaries checked; owner login verification pending. No public deployment. Commit: `601df14`.
 
 - Reorganize `/admin` into a responsive sidebar/workspace with archived-account search and restore, invitation generation/copy, searchable archive bundles and separate clearly unconnected website-record/Agent pages. Add honest data counts, operation feedback, duplicate-submit guards and expired-session logout recovery. Build/component lint and isolated Chromium UI checks passed; owner verification pending. Local-only; no push/deployment. Commit: `e3fda7b`.
