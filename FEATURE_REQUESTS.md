@@ -11,11 +11,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Behavior / acceptance criteria:** Remove machine-specific default origins; validate loopback listener/configuration; keep credentials external; provide non-sensitive health and bounded monitoring checks; remove identifying/debug error logs; document HTTPS/WSS ingress, alerting, incident response, and honest backup/recovery limits. Preserve unrelated working-tree changes. No data-retention/session-policy decisions are inferred.
 - **Dependencies:** Complete backup/restore remains dependent on the pending durable-storage decisions; cookie/CSRF migration has its own pending owner questions.
 - **Progress / blocker:** Independent local hardening is implemented and verified: 16 backend passes plus the 2 existing failing TODO security reproductions. [Runbook and evidence](docs/DEPLOYMENT_READINESS.md). Full readiness requires the pending storage retention/session decisions and durable backup/restore implementation, browser/session decision, and separately authorized live ingress/monitoring setup/validation. No running service or Tailnet configuration changed.
-- **Commit / release:** Local hardening commit recorded in CHANGELOG.md; no push, deployment, or release.
-
-
-<!-- Copy the template below for each new idea. Keep agent questions and your answers in this same entry. -->
-
+- **Commit / release:** `0a70b8e` (local hardening only); no push, deployment, or release.
 
 <!-- Copy the template below for each new idea. Keep agent questions and your answers in this same entry. -->
 
