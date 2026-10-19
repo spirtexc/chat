@@ -35,7 +35,7 @@ Group creation adds the authenticated creator as the initial member. A current m
 - `groups`: group ID/name and member user IDs.
 - `files`: metadata including checksum, original filename, size, MIME value, disk path, creator and creation time.
 - `uploads`: in-progress upload metadata and chunk state.
-- `invites`, `inviteHistory`, `dmRelations`, `adminSessions`: process-local invitation redemption, masked administrative invitation history, private-request state, and administrator sessions. History snapshots generator names and records redemption/revocation; expiry is derived at read time. History survives browser reloads, not backend restarts.
+- `invites`, `inviteHistory`, `dmRelations`, `adminSessions`: process-local invitation redemption, masked administrative invitation history, private-request state, and administrator sessions. History snapshots generator names and records redemption/revocation; expiry is derived at read time. History survives browser reloads, not backend restarts. Full historical token keys are retrievable only through the admin on-demand copy endpoint; inventory responses remain masked.
 - `archivedUsers`: account snapshots used for explicit admin restoration during the current process; account snapshots are also written under `chat-server/archive/accounts/` with mode `0600`.
 
 The filesystem archive layout is `chat-server/archive/{accounts,files,staging,weekly,monthly}`. Weekly and monthly archives include manifests with input names, source timestamps, sizes, and SHA-256 checksums; a sidecar manifest records the resulting bundle checksum. Archive creation verifies the tarball before consuming weekly sources. Admin APIs list and download bundles and restore archived accounts.
@@ -44,7 +44,7 @@ There is no database or migration layer. Users, groups, messages, sessions, and 
 
 ## Administrator workspace
 
-The `/admin` console separates overview, archived-account management, registration invitations and archive browsing into navigation sections. Website conversation inspection and OpenClaw Agent chat have independent unavailable-state pages; neither is connected to a data source or Gateway. The UI reuses existing admin APIs and keeps the existing memory-only admin session. See [Administrator interface](ADMIN_UI.md) for data boundaries and review steps.
+The `/admin` console separates overview, archived-account management, registration invitations and archive browsing into navigation sections. Website conversation inspection and OpenClaw Agent chat have independent unavailable-state pages; neither is connected to a data source or Gateway. The UI uses admin APIs, including on-demand invitation copying, and keeps the existing memory-only admin session. Invitation filtering defaults to active-only; column sorting is client-side through `src/utils/invitations.js`. See [Administrator interface](ADMIN_UI.md) for data boundaries and review steps.
 
 ## Trust boundaries and limitations
 

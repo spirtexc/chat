@@ -90,6 +90,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Release:** Not released.
 
 
+### Invitation row copying, unusable filter and table sorting
+
+- **Status:** Needs your verification
+- **Behavior / acceptance criteria:** Clicking a masked inventory token copies its original full code through an administrator-authenticated, no-store, on-demand endpoint; inventory remains masked. Report clipboard failures without exposing the token. Default inventory shows active codes only; “Show unusable codes” includes expired, redeemed and revoked history. All five column headers (including header padding) toggle ascending/descending with keyboard access and direction indicators; date columns sort timestamps numerically. Preserve existing history/generation, network boundary and unrelated work.
+- **Implementation:** `76726c9`, local only. Existing React/CSS, native clipboard and a small timestamp/text comparator are sufficient; no additional library. Card `f1038a75-4ed1-4918-8343-6d94f3441509`.
+- **Verification:** Build/component lint, eight frontend tests, six lifecycle tests and synthetic Chromium checks passed, including real clipboard readback, error/retry, all five headers in both directions and narrow layouts. Full bounded serial backend run: 21 passes, 2 pre-existing executing authorization TODO reproductions, no non-TODO failures. [Evidence and limitations](docs/INVITATION_UI_VERIFICATION.md).
+- **Activation:** Live backend not restarted; row-copy API/full unusable filtering need the new server process. Current accounts/sessions/invitations are memory-only, so this new reset requires owner approval. Frontend can load through Vite; this is not full live activation.
+- **Commit / release:** `76726c9`; no push, public deployment or release.
+
 ## Completed requests
 
 Move completed requests here after release, retaining their commit and release references. The user-facing change summary belongs in `CHANGELOG.md`.

@@ -52,7 +52,7 @@ Refresh this snapshot whenever behavior changes. Preserve the distinction betwee
 
 ## Invitation inventory
 
-The administrator registration-invitations page lists process-lifetime code history with generator, generation/expiry times, masked first/last three token characters, and active/expired/redeemed/revoked status. Expired rows are hidden by default; redeemed records retain that status after original expiry. History survives browser reloads but not a backend restart. Newly generated full codes remain copyable in the generating browser session. Success notices close after five seconds or section navigation. See [Administrator interface](ADMIN_UI.md).
+The administrator registration-invitations page lists process-lifetime code history with generator, generation/expiry times, masked first/last three token characters, and active/expired/redeemed/revoked status. Unusable rows (expired, redeemed and revoked) are hidden by default; the “Show unusable codes” checkbox includes them. Redeemed records retain that status after original expiry. Each table header toggles ascending/descending sorting; dates use numeric timestamps. History survives browser reloads but not a backend restart. Clicking a masked token copies its full original code through an admin-only on-demand endpoint; the list stays masked. Newly generated batches also remain copyable in the generating browser session. Success notices close after five seconds or section navigation. See [Administrator interface](ADMIN_UI.md).
 
 ## Stale browser login recovery
 

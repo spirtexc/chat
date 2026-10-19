@@ -53,3 +53,7 @@ Dependencies were installed in both subprojects using `npm ci --ignore-scripts -
 Several foundational controls were added locally: salted password hashing, bearer-token authentication for protected HTTP routes and Socket.IO, sender/room authorization, exact-origin CORS, initial rate/input limits, and upload size/integrity/ownership controls. The current status and verification are maintained in [Security](docs/SECURITY.md); do not rely on this handoff as the detailed security inventory.
 
 Important launch blockers remain: open auto-registration, incomplete full authorization/concurrency review, JavaScript-readable `localStorage` token, process-memory sessions and application data, no durable storage/backup-restore process, and deployment hardening/monitoring. Do not use sensitive data or expose through Tailscale Funnel/public hosting until the relevant blockers in `docs/SECURITY.md` are resolved.
+
+## Invitation copying/filter/sort activation pending
+
+The invitation row-copy API and unusable filtering are implemented and tested in isolated environments. The live backend has not been restarted for these changes, so `/api/admin/invites/:id/code` remains unavailable there and the complete unusable filter needs the new backend. Frontend sort/default active filtering can load through Vite. Activation requires a backend restart that loses current memory-only accounts, sessions and invitations; obtain owner approval for this new reset. Preserve existing runtime environment and network boundary. No push/public deployment.

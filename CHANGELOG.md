@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Click masked administrator invitation tokens to copy full original codes on demand; default to usable codes only with a “Show unusable codes” toggle including expired/redeemed/revoked history; toggle ascending/descending from all five headers. Build/lint, frontend/lifecycle and Chromium clipboard/error/filter/sort checks pass. New backend API activation awaits an approved restart/reset; no live restart or public release. Commit: `76726c9`.
+
 - Verify saved user sessions with the backend before opening chat, clear matching cached login/chat state on protected API 401, socket authentication rejection or local expiry, and propagate logout across tabs. Preserve tokens during network/non-auth errors with initial-verification Retry; ignore stale old-token responses. Frontend unit/build/lint, isolated real-restart browser checks and read-only Tailnet stale-token checks passed. No live backend restart or data reset. Commit: `c28fb80`.
 
 - Auto-dismiss administrator success notices after five seconds and clear them across navigation; add admin-only masked invitation history with generator/timestamps/status, opt-in expired codes and periodic/manual refresh. Preserve code copying, single-use redemption and quotas. Build/lint, lifecycle and isolated browser checks passed; private preview backend restarted after owner approval of its memory-only data reset; real admin UI verification remains pending. Commit: `2534274`.

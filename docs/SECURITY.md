@@ -72,7 +72,7 @@ Last checked: 2026-10-18.
 
 ## Administrative invitation inventory
 
-`GET /api/admin/invites` uses the existing administrator bearer boundary, returns `Cache-Control: no-store`, and exposes only masked token prefixes/suffixes with generator/timestamps/status. Full tokens are returned only by existing creation/ordinary-user active-code flows, not this historical endpoint. The additional history is process-memory only; it is not durable audit storage.
+`GET /api/admin/invites` uses the existing administrator bearer boundary, returns `Cache-Control: no-store`, and exposes only masked token prefixes/suffixes with generator/timestamps/status. The inventory itself never returns full tokens. `GET /api/admin/invites/:id/code` returns one full original code on explicit administrator copy, including unusable codes, under the same admin/network boundary and with `Cache-Control: no-store`. The UI writes the token to the clipboard without rendering or retaining it in inventory state. Creation/ordinary-user active-code flows still return full codes. The additional history is process-memory only; it is not durable audit storage.
 
 ## Stale-session frontend recovery
 
