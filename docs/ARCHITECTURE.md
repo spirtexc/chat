@@ -49,3 +49,7 @@ The `/admin` console separates overview, archived-account management, registrati
 ## Trust boundaries and limitations
 
 The browser is untrusted; the server uses distinct user/admin bearer tokens for protected HTTP requests and authenticated sockets. The admin console is under the same loopback-bound Vite app, which the existing Tailscale Serve mapping exposes only to the Tailnet; admin APIs also require the admin credential. The prototype is still not production-ready: user tokens remain JavaScript-accessible, limits/session storage are process-local, application data is volatile, and deployment hardening remains. See [Security](SECURITY.md) before exposing it publicly.
+
+## Browser session validation and invalidation
+
+`chat-ui/src/services/auth.js` validates cached session shape and centralizes matching-token invalidation for core user requests. `App.jsx` checks saved tokens with the server before rendering chat, offers Retry for unavailable initial verification, enforces local expiry, observes cross-tab storage clearing, and subscribes to authentication loss. It clears session/chat state and disconnects the socket on confirmed loss; stale async chat results cannot populate a newer session. Socket authentication errors invalidate login, while server disconnects trigger an authenticated HTTP check and transport failures alone retain login. Server data and sessions are still memory-only; this change does not preserve users across a backend restart or migrate to cookies.

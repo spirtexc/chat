@@ -60,3 +60,7 @@ The UI also polls chat lists/history every two seconds. Keep this document synch
 ### Account-event verification
 
 From `chat-server/`, run `node --test realtime.test.js` for isolated login routing, failed-login/admin/reconnect exclusions, multi-tab account deactivation before disconnect, archive failure/retry, and session-vs-account expiry checks. From `chat-ui/`, run `node --test tests/accountEvents.test.js` for identity filtering and listener cleanup, and `npm run build` for bundle validation. These are automated protocol/subscription checks, not a real-browser interaction test.
+
+## Browser handling of authentication loss
+
+The ordinary client verifies saved sessions against existing `GET /api/chats` before rendering chat. `authService.authorizedFetch` handles `401` for core chat/user-name/account operations independent of response text and invalidates only the token used by that request if it is still current. `403`, `404`, `5xx` and network errors are not treated as automatic logout. Login failures use the separate existing login flow. Socket.IO authentication rejection (`Authentication required`) also clears the matching browser session; a server-forced disconnect prompts HTTP validation. No route or server error/event contract changed.

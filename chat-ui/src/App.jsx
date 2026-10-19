@@ -9,6 +9,8 @@ import { subscribeAccountEvents } from './services/accountEvents';
 function App() {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sessionCheckError, setSessionCheckError] = useState('');
+  const [sessionCheckVersion, setSessionCheckVersion] = useState(0);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   const [chats, setChats] = useState({ public: null, groups: [], privates: [] });
@@ -22,6 +24,8 @@ function App() {
     authService.clearSession();
     chatService.disconnect();
     setSession(null);
+    setSessionCheckError('');
+    setLoading(false);
     setChats({ public: null, groups: [], privates: [] });
     setActiveChat(null);
     setMessages([]);
@@ -37,19 +41,67 @@ function App() {
   }, [clearLocalSession]);
 
   // 1. Check Session
+  useEffect(() => authService.onSessionInvalid(clearLocalSession), [clearLocalSession]);
+
   useEffect(() => {
-    const savedSession = authService.getSession();
-    if (savedSession) {
-      setSession(savedSession);
-    }
-    setLoading(false);
-  }, []);
+    const onStorage = event => {
+      if ((event.key === null || event.key === 'chat_session_v1') && !authService.getSession()) clearLocalSession();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [clearLocalSession]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const check = async () => {
+      setLoading(true); setSessionCheckError('');
+      const savedSession = authService.getSession();
+      try {
+        if (!savedSession) return;
+        if (savedSession.expiresAt <= Date.now()) {
+          authService.invalidateSession(savedSession.token);
+          return;
+        }
+        const response = await authService.authorizedFetch('/api/chats', {
+          headers: { Authorization: `Bearer ${savedSession.token}` }, signal: controller.signal,
+        });
+        if (!response.ok) {
+          if (response.status === 401) return;
+          throw new Error('Session verification unavailable');
+        }
+        if (savedSession.expiresAt <= Date.now()) {
+          authService.invalidateSession(savedSession.token);
+          return;
+        }
+        if (!controller.signal.aborted && authService.isCurrentSession(savedSession.token)) setSession(savedSession);
+      } catch {
+        if (!controller.signal.aborted && authService.isCurrentSession(savedSession?.token)) {
+          setSessionCheckError('Unable to verify your session. Check your connection and retry.');
+        }
+      } finally { if (!controller.signal.aborted) setLoading(false); }
+    };
+    check();
+    return () => controller.abort();
+  }, [sessionCheckVersion]);
+
+  useEffect(() => {
+    if (!session) return;
+    let timer;
+    const checkExpiry = () => {
+      const remaining = session.expiresAt - Date.now();
+      if (remaining <= 0) authService.invalidateSession(session.token);
+      else timer = setTimeout(checkExpiry, Math.min(remaining, 2147483647));
+    };
+    checkExpiry();
+    return () => clearTimeout(timer);
+  }, [session]);
 
   // 2. Load Chats when session exists
   const loadChats = useCallback(async () => {
     if (!session) return;
     try {
       const userChats = await chatService.getUserChats(session.userId);
+      if (!authService.isCurrentSession(session.token)) return;
       setChats(userChats);
       // If no active chat, default to Public
       if (!activeChat) {
@@ -57,17 +109,15 @@ function App() {
       }
     } catch (err) {
       console.error("Failed to load chats:", err);
-      // If it's a 404, the server likely restarted and lost our session
-      if (err.message.includes("404")) {
-        handleLogout();
-        alert("Session expired or server restarted. Please login again.");
-      }
     }
-  }, [session, activeChat, handleLogout]);
+  }, [session, activeChat]);
 
   const loadDMRequests = useCallback(async () => {
     if (!session) return;
-    try { setDmRequests(await chatService.getDMRequests()); } catch { /* background refresh */ }
+    try {
+      const requests = await chatService.getDMRequests();
+      if (authService.isCurrentSession(session.token)) setDmRequests(requests);
+    } catch { /* background refresh */ }
   }, [session]);
 
   useEffect(() => {
@@ -83,7 +133,7 @@ function App() {
     const fetchMessages = async () => {
       try {
         const msgs = await chatService.getMessages(activeChat.id, activeChat.type, session.userId);
-        setMessages(msgs);
+        if (authService.isCurrentSession(session.token)) setMessages(msgs);
       } catch (err) {
         console.error("Fetch messages error:", err);
       }
@@ -95,6 +145,7 @@ function App() {
       await fetchMessages();
       try {
         const userChats = await chatService.getUserChats(session.userId);
+        if (!authService.isCurrentSession(session.token)) return;
         setChats(userChats);
         loadDMRequests();
       } catch {
@@ -109,8 +160,20 @@ function App() {
   useEffect(() => {
     if (!session) return;
     const socket = chatService.connect();
+    const handleConnectError = error => {
+      if (error.message === 'Authentication required') authService.invalidateSession(session.token);
+    };
+    const handleDisconnect = reason => {
+      if (reason !== 'io server disconnect') return;
+      // A server disconnect may be token expiry/revocation, not account deletion.
+      // Confirm through HTTP; network failures alone do not invalidate login.
+      chatService.getUserChats(session.userId).catch(() => {});
+    };
+    socket.on('connect_error', handleConnectError);
+    socket.on('disconnect', handleDisconnect);
 
     const handleNewMessage = (msg) => {
+      if (!authService.isCurrentSession(session.token)) return;
       // Update UI if for active chat
       if (activeChat && msg.targetType === activeChat.type) {
         const isMatch = activeChat.type === 'private'
@@ -144,6 +207,8 @@ function App() {
     });
 
     return () => {
+      socket.off('connect_error', handleConnectError);
+      socket.off('disconnect', handleDisconnect);
       unsubscribeAccountEvents();
       socket.off('message:new', handleNewMessage);
       socket.off('chat:update', handleChatUpdate);
@@ -162,14 +227,14 @@ function App() {
 
       try {
         const newNames = await authService.getUsernames(missingIds);
-        setUsernamesMap(prev => ({ ...prev, ...newNames }));
+        if (authService.isCurrentSession(session?.token)) setUsernamesMap(prev => ({ ...prev, ...newNames }));
       } catch (err) {
         console.error("Failed to resolve usernames for messages:", err);
       }
     };
 
     resolveUsernames();
-  }, [messages, usernamesMap]);
+  }, [messages, usernamesMap, session]);
 
 
   const handleLogin = (newSession) => {
@@ -185,6 +250,7 @@ function App() {
     if (!activeChat || !session) return;
     const target = activeChat;
     chatService.sendMessage(session.userId, target.id, target.type, text, fileId).then(result => {
+      if (!authService.isCurrentSession(session.token)) return;
       if (result?.ok) return;
       setFailedMessages(prev => [...prev, {
         id: `failed-${Date.now()}-${Math.random()}`, senderId: session.userId,
@@ -209,6 +275,7 @@ function App() {
     try {
       await chatService.decideDMRequest(userId, decision);
       await loadDMRequests();
+      if (!authService.isCurrentSession(session.token)) return;
       if (decision === 'accept') {
         setActiveChat({ id: userId, name: usernamesMap[userId] || userId, type: 'private' });
         await loadChats();
@@ -219,7 +286,7 @@ function App() {
   const handleDeleteAccount = async () => {
     if (!window.confirm('Delete this account? Group membership and sessions will be removed.')) return;
     try {
-      const response = await fetch('/api/account', { method: 'DELETE', headers: authService.getAuthHeaders() });
+      const response = await authService.authorizedFetch('/api/account', { method: 'DELETE', headers: authService.getAuthHeaders() });
       if (!response.ok) throw new Error('Account deletion failed');
       handleLogout();
     } catch (error) { alert(error.message); }
@@ -227,6 +294,7 @@ function App() {
 
   const handleCreateGroup = async (name) => {
     const newGroup = await chatService.createGroup(name, session.userId);
+    if (!authService.isCurrentSession(session.token)) return;
     loadChats();
     setActiveChat(newGroup);
   };
@@ -234,6 +302,7 @@ function App() {
   const handleCreatePrivate = async (targetId) => {
     try {
       const newPrivate = await chatService.createPrivateChat(session.userId, targetId);
+      if (!authService.isCurrentSession(session.token)) return;
       loadChats();
       setActiveChat(newPrivate);
     } catch (err) {
@@ -277,6 +346,10 @@ function App() {
   };
 
   if (loading) return <div className="loading-screen">Loading...</div>;
+
+  if (sessionCheckError) return <div className="loading-screen" role="alert">
+    <p>{sessionCheckError}</p><button onClick={() => setSessionCheckVersion(value => value + 1)}>Retry</button>
+  </div>;
 
   if (!session) {
     return <Login onLoginSuccess={handleLogin} />;

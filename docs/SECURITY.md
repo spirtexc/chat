@@ -73,3 +73,7 @@ Last checked: 2026-10-18.
 ## Administrative invitation inventory
 
 `GET /api/admin/invites` uses the existing administrator bearer boundary, returns `Cache-Control: no-store`, and exposes only masked token prefixes/suffixes with generator/timestamps/status. Full tokens are returned only by existing creation/ordinary-user active-code flows, not this historical endpoint. The additional history is process-memory only; it is not durable audit storage.
+
+## Stale-session frontend recovery
+
+The user chat shell now requires a successful initial server token check rather than trusting `chat_session_v1` alone. Protected core-user API `401`, socket authentication rejection and local TTL invalidate only the matching current token, clear cached chat state and return to Login. Delayed old-token failures do not log out a newer login. Initial verification failures leave chat hidden and offer Retry; ordinary network/non-auth errors do not revoke login. This does not change the existing server authorization boundary, localStorage token threat model, or memory-only restart behavior.

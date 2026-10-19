@@ -19,8 +19,8 @@ export const chatService = {
         }
     },
 
-    getUserChats: async (userId) => {
-        const res = await fetch(`${API_URL}/chats`, { headers: authService.getAuthHeaders() });
+    getUserChats: async () => {
+        const res = await authService.authorizedFetch(`${API_URL}/chats`, { headers: authService.getAuthHeaders() });
         if (!res.ok) {
             const errData = await res.json();
             throw new Error(errData.error || `Failed to load chats (${res.status})`);
@@ -29,7 +29,7 @@ export const chatService = {
     },
 
     createGroup: async (name, creatorId) => {
-        const res = await fetch(`${API_URL}/groups`, {
+        const res = await authService.authorizedFetch(`${API_URL}/groups`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...authService.getAuthHeaders() },
             body: JSON.stringify({ name, creatorId })
@@ -42,7 +42,7 @@ export const chatService = {
     },
 
     addGroupMember: async (groupId, userId) => {
-        const res = await fetch(`${API_URL}/groups/${groupId}/members`, {
+        const res = await authService.authorizedFetch(`${API_URL}/groups/${groupId}/members`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...authService.getAuthHeaders() },
             body: JSON.stringify({ inputId: userId })
@@ -59,7 +59,7 @@ export const chatService = {
 
     createPrivateChat: async (myId, identifier) => {
         if (!identifier?.trim()) throw new Error("Please enter a username or #ID");
-        const res = await fetch(`${API_URL}/users/resolve?identifier=${encodeURIComponent(identifier.trim())}`, { headers: authService.getAuthHeaders() });
+        const res = await authService.authorizedFetch(`${API_URL}/users/resolve?identifier=${encodeURIComponent(identifier.trim())}`, { headers: authService.getAuthHeaders() });
         if (!res.ok) {
             const errData = await res.json();
             throw new Error(errData.error || `Failed to resolve user (${res.status})`);
@@ -68,9 +68,9 @@ export const chatService = {
         return { id: user.userId, name: user.username, type: 'private' };
     },
 
-    getMessages: async (targetId, targetType, userId) => {
+    getMessages: async (targetId, targetType) => {
         const query = `targetId=${encodeURIComponent(targetId)}&targetType=${encodeURIComponent(targetType)}`;
-        const res = await fetch(`${API_URL}/messages?${query}`, { headers: authService.getAuthHeaders() });
+        const res = await authService.authorizedFetch(`${API_URL}/messages?${query}`, { headers: authService.getAuthHeaders() });
         if (!res.ok) {
             const errData = await res.json();
             throw new Error(errData.error || `Failed to load messages (${res.status})`);
@@ -86,20 +86,20 @@ export const chatService = {
     },
 
     createInvite: async () => {
-        const res = await fetch(`${API_URL}/invites`, { method: 'POST', headers: authService.getAuthHeaders() });
+        const res = await authService.authorizedFetch(`${API_URL}/invites`, { method: 'POST', headers: authService.getAuthHeaders() });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `Invite request failed (${res.status})`);
         return data;
     },
 
     getDMRequests: async () => {
-        const res = await fetch(`${API_URL}/dm-requests`, { headers: authService.getAuthHeaders() });
+        const res = await authService.authorizedFetch(`${API_URL}/dm-requests`, { headers: authService.getAuthHeaders() });
         if (!res.ok) throw new Error(`DM requests failed (${res.status})`);
         return res.json();
     },
 
     decideDMRequest: async (userId, decision) => {
-        const res = await fetch(`${API_URL}/dm-requests/${encodeURIComponent(userId)}/${decision}`, {
+        const res = await authService.authorizedFetch(`${API_URL}/dm-requests/${encodeURIComponent(userId)}/${decision}`, {
             method: 'POST', headers: authService.getAuthHeaders()
         });
         const data = await res.json();

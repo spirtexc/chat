@@ -69,3 +69,7 @@ The Gateway automation **Chat server error monitor and repair** checks every 30 
 See [deployment hardening and operational readiness](DEPLOYMENT_READINESS.md) for the configuration contract, HTTPS/WSS ingress verification, health/alert signals, incident procedure, filesystem salvage, and remaining recovery blockers. Nothing in that runbook deploys the app or enables public access.
 
 The backend exposes unauthenticated `GET /healthz` with `Cache-Control: no-store` and `{ "status": "ok" }`. It is liveness only, not a database/archive/readiness assertion. From the repository root, `node scripts/check-health.cjs` performs a three-second, bounded loopback-only probe and exits 0/1. Set `CHAT_HEALTH_URL=http://127.0.0.1:<port>/healthz` for a nondefault port. No scheduler or new notification destination is installed by this work.
+
+## User browser after backend restart
+
+The frontend verifies saved sessions before opening chat and returns to Login after a protected core-user API `401` or socket authentication rejection. A running tab detects a restarted backend through the regular two-second chat refresh or Socket.IO reconnect. Refreshing an old tab validates before rendering chat. Network outages alone retain the saved token; unavailable initial verification shows Retry. After a backend restart, the old token remains invalid because sessions are memory-only; this fix clears the misleading browser login state but cannot restore lost user accounts. Frontend hot reload/page refresh loads the fix; no backend restart is required.

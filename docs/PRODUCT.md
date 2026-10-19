@@ -53,3 +53,7 @@ Refresh this snapshot whenever behavior changes. Preserve the distinction betwee
 ## Invitation inventory
 
 The administrator registration-invitations page lists process-lifetime code history with generator, generation/expiry times, masked first/last three token characters, and active/expired/redeemed/revoked status. Expired rows are hidden by default; redeemed records retain that status after original expiry. History survives browser reloads but not a backend restart. Newly generated full codes remain copyable in the generating browser session. Success notices close after five seconds or section navigation. See [Administrator interface](ADMIN_UI.md).
+
+## Stale browser login recovery
+
+Saved user login data is not accepted as proof of server authentication. Before showing chat, the client verifies the saved token using `GET /api/chats`. A protected core-chat API `401`, Socket.IO `Authentication required` rejection, or local session expiry clears the matching saved login and in-memory chat state, returning to Login. Server disconnects are confirmed through the existing HTTP authentication boundary. Initial verification network/non-auth errors show Retry without deleting the token or revealing the chat shell. Transient transport errors alone do not force logout. This is a frontend recovery fix, not durable server session/account storage.
