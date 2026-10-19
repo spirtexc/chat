@@ -63,6 +63,11 @@
 .admin-invites { margin-top: 1rem; max-height: 55dvh; overflow: auto; }
 .admin-invites li { border-top: 1px solid #304058; padding: .85rem 0; display: grid; gap: .4rem; }
 .admin-invites span { color: #99acc7; font-size: .76rem; }
+.admin-root .admin-checkbox { display: flex; align-items: center; gap: .6rem; margin: 1rem 0; cursor: pointer; }
+.admin-root .admin-checkbox input { width: auto; flex: 0 0 auto; margin: 0; }
+.admin-invitation-table { overflow-x: auto; max-width: 100%; }
+.admin-invitation-table table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.admin-invitation-table th, .admin-invitation-table td { padding: .75rem; text-align: left; border-bottom: 1px solid #304058; white-space: nowrap; }
 .admin-signed-out { display: grid; align-items: center; justify-items: center; padding: 1.5rem; }
 .admin-login { max-width: 460px; width: 100%; padding: 2rem; margin: 2rem 0; }
 .admin-login > p { margin-bottom: 1rem; }

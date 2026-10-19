@@ -23,7 +23,12 @@ export default function Admin() {
   const [session, setSession] = useState(null);
   const [page, setPage] = useState('overview');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [feedbackNotice, setFeedbackNotice] = useState(null);
+  const notice = feedbackNotice?.page === page ? feedbackNotice.text : '';
+  const setNotice = text => setFeedbackNotice(text ? { text, page } : null);
+  const navigate = destination => {
+    setFeedbackNotice(null); setError(''); setPage(destination);
+  };
   const [busy, setBusy] = useState('');
   const operation = useRef(false);
   const [loading, setLoading] = useState(false);
@@ -31,6 +36,11 @@ export default function Admin() {
   const [updatedAt, setUpdatedAt] = useState(null);
   const [count, setCount] = useState(1);
   const [invites, setInvites] = useState([]);
+  const [inviteHistory, setInviteHistory] = useState([]);
+  const [showExpired, setShowExpired] = useState(false);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+  const [inventoryVersion, setInventoryVersion] = useState(0);
   const [accounts, setAccounts] = useState([]);
   const [archives, setArchives] = useState([]);
   const [accountSearch, setAccountSearch] = useState('');
@@ -39,6 +49,12 @@ export default function Admin() {
   const [tier, setTier] = useState('all');
   const [archiveId, setArchiveId] = useState('');
   const token = session?.token;
+
+  useEffect(() => {
+    if (!feedbackNotice) return;
+    const timer = setTimeout(() => setFeedbackNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [feedbackNotice]);
 
   const request = useCallback(async (path, options = {}) => {
     const response = await fetch(`${api}${path}`, {
@@ -78,6 +94,23 @@ export default function Admin() {
     return () => controller.abort();
   }, [token, refresh]);
 
+  useEffect(() => {
+    if (!token || page !== 'invites') return;
+    const controller = new AbortController();
+    const load = async () => {
+      setInviteLoading(true); setInviteError('');
+      try {
+        const data = await request(`/invites?includeExpired=${showExpired}`, { signal: controller.signal });
+        if (!controller.signal.aborted) setInviteHistory(data.invites || []);
+      } catch (err) {
+        if (!controller.signal.aborted) setInviteError(err.message);
+      } finally { if (!controller.signal.aborted) setInviteLoading(false); }
+    };
+    load();
+    const timer = setInterval(load, 15000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [token, page, showExpired, inventoryVersion, request]);
+
   const perform = async (name, action) => {
     if (operation.current) return;
     operation.current = true;
@@ -103,15 +136,17 @@ export default function Admin() {
       expired = true;
     }
     setSession(null); setInvites([]); setAccounts([]); setArchives([]);
+    setInviteHistory([]); setShowExpired(false); setInviteError('');
     setLoaded(false); setLoading(false); setUpdatedAt(null); setPage('overview');
     setAccountId(''); setArchiveId(''); setAccountSearch(''); setArchiveSearch(''); setTier('all');
-    setNotice(expired ? 'Your administrator session has expired. Sign in again.' : 'Signed out.');
+    setFeedbackNotice({ page: 'overview', text: expired ? 'Your administrator session has expired. Sign in again.' : 'Signed out.' });
   });
   const createInvites = event => {
     event.preventDefault();
     perform('invites', async () => {
       const data = await request('/invites', { method: 'POST', body: JSON.stringify({ count: Number(count) }) });
       setInvites(data.invites || []);
+      setInventoryVersion(value => value + 1);
       setNotice(`Generated ${(data.invites || []).length} invitation codes. Copy them below.`);
     });
   };
@@ -172,7 +207,7 @@ export default function Admin() {
         <aside className="admin-sidebar">
           <a className="admin-brand" href="#admin-content">CHAT<span>Administration</span></a>
           <nav aria-label="Administration pages">
-            {pages.map(([id, label]) => <button key={id} className={page === id ? 'admin-nav-active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{label}</button>)}
+            {pages.map(([id, label]) => <button key={id} className={page === id ? 'admin-nav-active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>)}
           </nav>
           <div className="admin-session"><strong>{session.username || 'Administrator'}</strong><span>Session ends {date(session.expiresAt)}</span><button className="admin-secondary" disabled={!!busy || loading} onClick={logout}>{busy === 'logout' ? 'Signing out…' : 'Sign out'}</button></div>
         </aside>
@@ -181,9 +216,9 @@ export default function Admin() {
           <div className="admin-feedback" aria-live="polite">{error && <p className="admin-alert" role="alert">{error}</p>}{notice && <p className="admin-notice" role="status">{notice}</p>}</div>
           {page === 'overview' && <>
             <div className="admin-stats">
-              {[['Archived accounts', accounts.length, 'accounts'], ['Archive bundles', archives.length, 'archives'], ['Bundle storage', bytes(archives.reduce((sum, item) => sum + (Number(item.size) || 0), 0)), 'archives']].map(([label, value, destination]) => <button className="admin-stat" key={label} onClick={() => setPage(destination)}><span>{label}</span><strong>{loaded ? value : '—'}</strong><small>View records →</small></button>)}
+              {[['Archived accounts', accounts.length, 'accounts'], ['Archive bundles', archives.length, 'archives'], ['Bundle storage', bytes(archives.reduce((sum, item) => sum + (Number(item.size) || 0), 0)), 'archives']].map(([label, value, destination]) => <button className="admin-stat" key={label} onClick={() => navigate(destination)}><span>{label}</span><strong>{loaded ? value : '—'}</strong><small>View records →</small></button>)}
             </div>
-            <section className="admin-panel"><h2>Available tools</h2><p className="admin-muted">Counts describe only fetched archived accounts and archive bundles, not all users or total server storage.</p>{dataState && <p role="status">{dataState}</p>}<p className="admin-timestamp">Last successful refresh: {date(updatedAt)}</p><div className="admin-shortcuts"><button onClick={() => setPage('invites')}>Generate invitations</button><button className="admin-secondary" onClick={() => setPage('accounts')}>Review archived accounts</button></div></section>
+            <section className="admin-panel"><h2>Available tools</h2><p className="admin-muted">Counts describe only fetched archived accounts and archive bundles, not all users or total server storage.</p>{dataState && <p role="status">{dataState}</p>}<p className="admin-timestamp">Last successful refresh: {date(updatedAt)}</p><div className="admin-shortcuts"><button onClick={() => navigate('invites')}>Generate invitations</button><button className="admin-secondary" onClick={() => navigate('accounts')}>Review archived accounts</button></div></section>
             <section className="admin-panel"><h2>Two separate conversation tools</h2><p>Website conversation records and OpenClaw agent conversations have separate pages. Neither is connected yet; no conversation data is available here.</p></section>
           </>}
           {page === 'accounts' && <>
@@ -193,7 +228,12 @@ export default function Admin() {
             {loaded && <div className="admin-split"><section className="admin-panel"><h2>Accounts <span className="admin-badge">{visibleAccounts.length}</span></h2>{visibleAccounts.length ? <ul className="admin-records">{visibleAccounts.map(account => <li key={account.userId}><button className={`admin-record ${accountId === account.userId ? 'admin-record-selected' : ''}`} aria-pressed={accountId === account.userId} onClick={() => setAccountId(account.userId)}><strong>{account.username}</strong><span>{account.userId}</span><small>Archived {date(account.deletedAt)}</small></button></li>)}</ul> : <p className="admin-empty">{accounts.length ? 'No accounts match your search.' : 'No archived accounts.'}</p>}</section><section className="admin-panel admin-details"><h2>Account details</h2>{selectedAccount ? <><dl><dt>Username</dt><dd>{selectedAccount.username}</dd><dt>Account ID</dt><dd>{selectedAccount.userId}</dd><dt>Archived</dt><dd>{date(selectedAccount.deletedAt)}</dd><dt>Reason</dt><dd>{selectedAccount.reason || 'Not provided'}</dd></dl><button disabled={!!busy || loading} onClick={() => restore(selectedAccount)}>{busy === 'restore' ? 'Restoring…' : 'Restore account'}</button></> : <p className="admin-empty">Select an account to view details and restore it.</p>}</section></div>}
           </>}
           {(page === 'conversations' || page === 'agent') && <section className="admin-panel admin-unconnected"><span className="admin-badge">Not connected</span><h2>{page === 'conversations' ? 'Website conversation records' : 'OpenClaw agent conversations'}</h2><p>{page === 'conversations' ? 'A dedicated space for reviewing website conversations. Conversation listing, search, message content and attachments are not connected.' : 'A separate workspace for conversations with OpenClaw agents. Session listing, messages and execution status are not connected.'}</p><p className="admin-muted">{page === 'conversations' ? 'Administrator access to public, group and private conversations still needs a confirmed permission scope. No private conversation data is fetched.' : 'New-conversation and existing-session behavior still needs confirmation. No Gateway connection is made and no messages are sent.'}</p></section>}
-          {page === 'invites' && <section className="admin-panel"><h2>Generate registration invitations</h2><p className="admin-muted">Generated codes appear in this session only. Copy them before reloading or signing out.</p><form onSubmit={createInvites} className="admin-toolbar"><label>Number of codes<input required type="number" min="1" max="1000" step="1" value={count} onChange={e => setCount(e.target.value)} /></label><button disabled={!!busy} type="submit">{busy === 'invites' ? 'Generating…' : 'Generate codes'}</button></form>{invites.length ? <><div className="admin-section-heading"><h3>Latest generated codes ({invites.length})</h3><button className="admin-secondary" disabled={!!busy} onClick={copyInvites}>Copy codes</button></div><ul className="admin-invites">{invites.map(invite => <li key={invite.code}><code>{invite.code}</code><span>Expires {date(invite.expiresAt)}</span></li>)}</ul></> : <p className="admin-empty">No codes generated in this session.</p>}</section>}
+          {page === 'invites' && <section className="admin-panel"><h2>Generate registration invitations</h2><p className="admin-muted">Copy new codes before reloading or signing out. The inventory shows masked codes and refreshes every 15 seconds. Records are currently kept only until the backend restarts.</p><form onSubmit={createInvites} className="admin-toolbar"><label>Number of codes<input required type="number" min="1" max="1000" step="1" value={count} onChange={e => setCount(e.target.value)} /></label><button disabled={!!busy} type="submit">{busy === 'invites' ? 'Generating…' : 'Generate codes'}</button></form>{invites.length ? <><div className="admin-section-heading"><h3>Latest generated codes ({invites.length})</h3><button className="admin-secondary" disabled={!!busy} onClick={copyInvites}>Copy codes</button></div><ul className="admin-invites">{invites.map(invite => <li key={invite.code}><code>{invite.code}</code><span>Expires {date(invite.expiresAt)}</span></li>)}</ul></> : <p className="admin-empty">No codes generated in this session.</p>}
+            <div className="admin-section-heading"><h3>Invitation history</h3><button className="admin-secondary" disabled={inviteLoading} onClick={() => setInventoryVersion(value => value + 1)}>Refresh invitations</button></div>
+            <label className="admin-checkbox"><input type="checkbox" checked={showExpired} onChange={event => { setInviteHistory([]); setShowExpired(event.target.checked); }} />Show expired codes / 顯示已過期的 code</label>
+            {inviteLoading && <p role="status">Loading invitations…</p>}
+            {inviteError ? <p className="admin-alert" role="alert">{inviteError} Use Refresh invitations to retry.</p> : <div className="admin-invitation-table" tabIndex="0" role="region" aria-label="Invitation history"><table><thead><tr><th>Token</th><th>Generated</th><th>Generated by</th><th>Expires</th><th>Status</th></tr></thead><tbody>{inviteHistory.filter(item => showExpired || item.status !== 'expired').map(item => <tr key={item.id}><td><code>{item.codePreview}</code></td><td>{date(item.createdAt)}</td><td>{item.createdBy}</td><td>{date(item.expiresAt)}</td><td>{{ active: 'Active / 可使用', expired: 'Expired / 已經過期', redeemed: 'Redeemed / 已兌換', revoked: 'Revoked / 已撤銷' }[item.status] || 'Unknown'}</td></tr>)}</tbody></table>{!inviteLoading && !inviteHistory.length && <p className="admin-empty">No invitations match this filter.</p>}</div>}
+          </section>}
           {page === 'archives' && <>
             <section className="admin-panel"><div className="admin-section-heading"><h2>Archive bundles, not a full backup</h2><button disabled={!!busy || loading} onClick={runArchives}>{busy === 'run' ? 'Running jobs…' : 'Run due archive jobs'}</button></div><p className="admin-muted">These weekly and monthly bundles contain retained archive material. They do not represent a complete application backup and this page does not provide full-system restoration.</p></section>
             <div className="admin-toolbar"><label className="admin-search">Search bundles<input type="search" placeholder="Bundle filename" value={archiveSearch} onChange={e => setArchiveSearch(e.target.value)} /></label><label>Archive tier<select value={tier} onChange={e => setTier(e.target.value)}><option value="all">All tiers</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label></div>

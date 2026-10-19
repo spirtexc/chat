@@ -365,3 +365,49 @@ test('files expire after retention, active uploads survive cleanup, and only adm
         assert.equal(fs.existsSync(weeklyPath), false, 'validated monthly bundle replaces its weekly source');
     } finally { sockets.forEach(socket => socket.disconnect()); await app.stop(); }
 });
+
+test('administrator invitation inventory masks tokens and retains redeemed, expired and revoked history', async () => {
+    const app = await startServer({ INVITE_TTL_MS: '1500', LIFECYCLE_INTERVAL_MS: '50' });
+    const { baseUrl } = app;
+    try {
+        assert.equal((await fetch(`${baseUrl}/api/admin/invites`)).status, 401);
+        const admin = await adminLogin(baseUrl);
+        const list = async (includeExpired = false) => {
+            const response = await fetch(`${baseUrl}/api/admin/invites?includeExpired=${includeExpired}`, { headers: admin });
+            assert.equal(response.status, 200);
+            assert.equal(response.headers.get('cache-control'), 'no-store');
+            return (await response.json()).invites;
+        };
+        const code = await issueAdminInvite(baseUrl, admin);
+        let rows = await list();
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].createdBy, ADMIN_USERNAME);
+        assert.equal(rows[0].codePreview, `${code.slice(0, 3)}…${code.slice(-3)}`);
+        assert.equal(rows[0].status, 'active');
+        assert.equal(rows[0].expiresAt - rows[0].createdAt, 1500);
+        assert.equal(JSON.stringify(rows).includes(code), false);
+        assert.equal(Object.hasOwn(rows[0], 'code'), false);
+        const id = rows[0].id;
+        const owner = await signup(baseUrl, 'history_owner', 'lifecycle-pass-1', code);
+        assert.equal(owner.response.status, 200);
+        assert.equal((await fetch(`${baseUrl}/api/admin/invites`, { headers: auth(owner.data) })).status, 401);
+        const ownInvite = await (await fetch(`${baseUrl}/api/invites`, { method: 'POST', headers: auth(owner.data) })).json();
+        rows = await list();
+        assert.equal(rows.find(row => row.id === id).status, 'redeemed');
+        assert.equal(rows.find(row => row.codePreview === `${ownInvite.code.slice(0, 3)}…${ownInvite.code.slice(-3)}`).createdBy, 'history_owner');
+        assert.equal((await fetch(`${baseUrl}/api/account`, { method: 'DELETE', headers: auth(owner.data) })).status, 200);
+        rows = await list();
+        assert.ok(rows.some(row => row.status === 'revoked'));
+        assert.equal((await signup(baseUrl, 'revoked_history', 'lifecycle-pass-1', ownInvite.code)).response.status, 400);
+        const unused = await issueAdminInvite(baseUrl, admin);
+        const unusedRow = (await list()).find(row => row.codePreview === `${unused.slice(0, 3)}…${unused.slice(-3)}`);
+        await new Promise(resolve => setTimeout(resolve, 1650));
+        rows = await list();
+        assert.equal(rows.some(row => row.id === unusedRow.id), false, 'expired hidden by default after cleanup');
+        assert.equal(rows.find(row => row.id === id).status, 'redeemed', 'redeemed remains redeemed after original expiry');
+        rows = await list(true);
+        assert.equal(rows.find(row => row.id === unusedRow.id).status, 'expired');
+        assert.equal(rows.find(row => row.id === unusedRow.id).createdAt, unusedRow.createdAt);
+        assert.equal((await signup(baseUrl, 'expired_history', 'lifecycle-pass-1', unused)).response.status, 400);
+    } finally { await app.stop(); }
+});

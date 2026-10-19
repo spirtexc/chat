@@ -49,3 +49,7 @@
 - Security findings and launch gates: [Security](SECURITY.md)
 
 Refresh this snapshot whenever behavior changes. Preserve the distinction between **intended**, **implemented**, and **verified** behavior; list actual check results separately in the relevant guide or changelog.
+
+## Invitation inventory
+
+The administrator registration-invitations page lists process-lifetime code history with generator, generation/expiry times, masked first/last three token characters, and active/expired/redeemed/revoked status. Expired rows are hidden by default; redeemed records retain that status after original expiry. History survives browser reloads but not a backend restart. Newly generated full codes remain copyable in the generating browser session. Success notices close after five seconds or section navigation. See [Administrator interface](ADMIN_UI.md).

@@ -10,14 +10,16 @@ The separate `/admin` page uses `chat-ui/src/components/Admin.jsx` and scoped `A
 | Account management | Search archived accounts by username/ID, inspect details and explicitly restore | Existing `/api/admin/accounts` supplies archived accounts only, not all active users; restoration may fail if the name is already taken |
 | Website conversation records | Separate unavailable-state page | No chat records are fetched; administrator conversation/attachment visibility still awaits an owner decision |
 | OpenClaw Agent workspace | Separate unavailable-state page | Not connected to Gateway; no messages are sent; existing-session access/continuation scope still awaits an owner decision |
-| Registration invitations | Generate one-use, three-day invitation codes and copy the displayed batch | Shows only the newly generated batch, not an inventory of all outstanding invitations |
+| Registration invitations | Generate/copy one-use, three-day codes; inventory includes generated time, generator, masked token, expiry and active/expired/redeemed/revoked status | Expired rows hidden by default; checkbox opts in. Inventory refreshes every 15 seconds or manually and includes ordinary-user codes. Backend process-lifetime records only; older discarded history cannot be recovered |
 | Archives | Search filenames, filter weekly/monthly bundles, inspect size/checksum, download and run due archive jobs | Existing account/file bundles are not complete database/application backups; a successful due-job run may create no new bundles |
+
+Success notices disappear after five seconds and are cleared when navigating; delayed action feedback stays scoped to its originating section. The full newest code batch remains available for copying after its notice disappears, until reload/sign-out. Historical inventory exposes only token first/last three characters. Failed inventory requests show an explicit retry message rather than an empty-success state.
 
 The console uses responsive navigation and a scrollable workspace to accommodate the global chat UI's fixed-height layout. Lists have loading, empty, failure and action-feedback states. Unavailable features are visibly marked rather than populated with simulated records.
 
 ## Existing API boundary
 
-The UI reuses `POST /api/admin/login`, `POST /api/admin/logout`, `GET /api/admin/accounts`, `POST /api/admin/accounts/:userId/restore`, `POST /api/admin/invites`, `GET /api/admin/archives`, `POST /api/admin/archives/run` and `GET /api/admin/archives/:tier/:name`. No new backend route or OpenClaw credentials are introduced. Contracts remain in [API](API.md).
+The UI reuses `POST /api/admin/login`, `POST /api/admin/logout`, `GET /api/admin/accounts`, `POST /api/admin/accounts/:userId/restore`, `POST /api/admin/invites`, `GET /api/admin/invites`, `GET /api/admin/archives`, `POST /api/admin/archives/run` and `GET /api/admin/archives/:tier/:name`. The invitation inventory route is admin-only; no OpenClaw credentials are introduced. Contracts remain in [API](API.md).
 
 ## Review
 

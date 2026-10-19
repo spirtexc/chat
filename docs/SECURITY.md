@@ -69,3 +69,7 @@ Last checked: 2026-10-18.
 - `npm run lint` in `chat-ui/`: still fails because ESLint includes generated `.vite/deps` and reports existing source warnings in other modified UI files; this feature did not change the lint configuration.
 - Dependency audit was not rerun as part of this feature.
 - These are selected checks, not a full security review or production security certification. The app remains **not ready for public hosting** while durable storage, cookie/CSRF migration, backup/restore operations, and deployment hardening remain open.
+
+## Administrative invitation inventory
+
+`GET /api/admin/invites` uses the existing administrator bearer boundary, returns `Cache-Control: no-store`, and exposes only masked token prefixes/suffixes with generator/timestamps/status. Full tokens are returned only by existing creation/ordinary-user active-code flows, not this historical endpoint. The additional history is process-memory only; it is not durable audit storage.

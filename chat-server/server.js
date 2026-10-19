@@ -94,6 +94,7 @@ const DB = {
     sessions: Object.create(null), // bearer token -> { userId, expiresAt }
     adminSessions: Object.create(null),
     invites: Object.create(null),
+    inviteHistory: Object.create(null),
     dmRelations: Object.create(null),
     archivedUsers: Object.create(null),
     pendingAccountArchives: Object.create(null),
@@ -388,7 +389,13 @@ async function runLifecycle(now = Date.now()) {
 
 function createInvite(createdBy) {
     const code = crypto.randomBytes(32).toString('base64url');
-    DB.invites[code] = { code, createdBy, createdAt: Date.now(), expiresAt: Date.now() + INVITE_TTL_MS };
+    const createdAt = Date.now();
+    DB.invites[code] = { code, createdBy, createdAt, expiresAt: createdAt + INVITE_TTL_MS };
+    DB.inviteHistory[code] = {
+        id: crypto.randomUUID(), codePreview: `${code.slice(0, 3)}…${code.slice(-3)}`,
+        createdBy: createdBy === 'admin' ? adminCredentials.username : findUserById(createdBy)?.username || createdBy,
+        createdAt, expiresAt: createdAt + INVITE_TTL_MS,
+    };
     return DB.invites[code];
 }
 
@@ -485,6 +492,7 @@ app.post('/api/login', createRateLimiter({
                 return res.status(400).json({ error: 'A valid invitation code is required' });
             }
             delete DB.invites[inviteCode];
+            if (DB.inviteHistory[inviteCode]) DB.inviteHistory[inviteCode].redeemedAt = now;
             user = createNewUser(username, password);
             user.invitedBy = invite.createdBy;
         }
@@ -538,6 +546,16 @@ app.post('/api/admin/invites', (req, res) => {
     const count = req.body?.count === undefined ? 1 : Number(req.body.count);
     if (!Number.isSafeInteger(count) || count < 1 || count > 1000) return res.status(400).json({ error: 'Invite count must be between 1 and 1000' });
     res.json({ invites: Array.from({ length: count }, () => createInvite('admin')) });
+});
+
+app.get('/api/admin/invites', (req, res) => {
+    const now = Date.now();
+    const invites = Object.values(DB.inviteHistory).map(invite => ({
+        ...invite,
+        status: invite.redeemedAt ? 'redeemed' : invite.revokedAt ? 'revoked' : invite.expiresAt <= now ? 'expired' : 'active',
+    })).filter(invite => req.query.includeExpired === 'true' || invite.status !== 'expired')
+        .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+    res.set('Cache-Control', 'no-store').json({ invites });
 });
 
 app.get('/api/admin/accounts', (req, res) => {
@@ -663,7 +681,11 @@ function deleteAccount(userId, reason = 'manual') {
     for (const socket of io.sockets.sockets.values()) {
         if (socket.userId === userId) socket.disconnect(true);
     }
-    for (const [code, invite] of Object.entries(DB.invites)) if (invite.createdBy === userId) delete DB.invites[code];
+    for (const [code, invite] of Object.entries(DB.invites)) {
+        if (invite.createdBy !== userId) continue;
+        if (DB.inviteHistory[code]) DB.inviteHistory[code].revokedAt = Date.now();
+        delete DB.invites[code];
+    }
     for (const key of Object.keys(entry.relations || {})) delete DB.dmRelations[key];
     DB.pendingAccountArchives[userId] = entry;
 
