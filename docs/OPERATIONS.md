@@ -62,7 +62,7 @@ This is a development arrangement, not public hosting. Do not use Tailscale Funn
 
 ## Server error watch
 
-The Gateway automation **Chat server error monitor and repair** checks every 30 minutes for new backend entries in `chat-server/server_error.log`. It follows [`scripts/server-error-watch.md`](../scripts/server-error-watch.md), which documents the scan checkpoint and repair boundaries. The current server records unhandled request errors in this file; browser-console and Vite-only errors are not covered. The watcher leaves unresolved errors pending and reports blockers rather than discarding them.
+The Gateway automation **Chat server error monitor → Workboard** checks every 30 minutes for new backend entries in `chat-server/server_error.log`. A deterministic condition gate skips model calls on clean scans. OpenRouter Nemotron classifies sanitized evidence and creates normal backlog tasks on `chat-website-readiness`; it never repairs code, claims tasks, dispatches workers, or restarts services. Confirmed idempotent card receipts gate checkpoint advancement; failures leave errors pending. Follow [`scripts/server-error-watch.md`](../scripts/server-error-watch.md) for the exact procedure, persistent visible monitor session and verification evidence. Delivery remains silent (`none`); inspect automation/session history for failures. Browser-console, Vite-only errors and general stderr are not covered.
 
 ## Local-only hardening and recovery runbook
 

@@ -1,0 +1,81 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { monitor } = require('./server-error-watch.cjs');
+const cardId = '00000000-0000-4000-8000-000000000001';
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-error-watch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const log = path.join(dir, 'synthetic.log'), state = path.join(dir, 'state.json');
+  fs.writeFileSync(log, '');
+  return { log, state, watch: monitor(log, state) };
+}
+test('clean scan and partial line do not lose input', t => {
+  const { log, watch } = fixture(t);
+  assert.equal(watch.scan().entries.length, 0);
+  fs.appendFileSync(log, 'TypeError private chat and bearer secret');
+  assert.equal(watch.scan().endOffset, 0);
+  fs.appendFileSync(log, '\n');
+  const scan = watch.scan();
+  assert.equal(scan.entries[0].types[0], 'TypeError');
+  assert.ok(!JSON.stringify(scan).includes('secret'));
+});
+test('failed create leaves all errors pending; receipts gate acknowledgement and repeat deduplicates', t => {
+  const { log, state, watch } = fixture(t);
+  fs.appendFileSync(log, '[SERVER] Unhandled request error\nTypeError server.js:1270:2 password=secret\n');
+  const scan = watch.scan();
+  assert.throws(() => watch.ack(scan.scanId), /Unrecorded/);
+  assert.equal(JSON.parse(fs.readFileSync(state)).offset, 0);
+  watch.record(scan.scanId, scan.entries[0].idempotencyKey, cardId);
+  assert.throws(() => watch.ack(scan.scanId), /Unrecorded/);
+  assert.equal(watch.scan().scanId, scan.scanId);
+  watch.record(scan.scanId, scan.entries[1].idempotencyKey, cardId);
+  watch.ack(scan.scanId);
+  assert.equal(watch.scan().entries.length, 0);
+  fs.appendFileSync(log, '[SERVER] Unhandled request error\n');
+  const repeated = watch.scan();
+  assert.equal(repeated.entries[0].recordedCardId, cardId);
+  assert.equal(repeated.entries[0].idempotencyKey, scan.entries[0].idempotencyKey);
+  watch.ack(repeated.scanId);
+  assert.equal(watch.scan().entries.length, 0);
+});
+test('rotation during pending snapshot cannot acknowledge wrong bytes', t => {
+  const { log, watch } = fixture(t);
+  fs.writeFileSync(log, 'TypeError\n');
+  const scan = watch.scan();
+  watch.record(scan.scanId, scan.entries[0].idempotencyKey, cardId);
+  fs.writeFileSync(log, 'RangeError\n');
+  assert.throws(() => watch.ack(scan.scanId), /Log changed/);
+});
+test('bounded batches, timestamps, and migrated checkpoint', t => {
+  const { log, state, watch } = fixture(t);
+  fs.writeFileSync(log, 'old\n');
+  fs.writeFileSync(state, JSON.stringify({ offset: 4 }));
+  fs.appendFileSync(log, ('2026-10-19T11:30:00Z TypeError\n').repeat(30));
+  const scan = watch.scan();
+  assert.equal(scan.entries.length, 1);
+  assert.equal(scan.entries[0].occurrences, 20);
+  assert.equal(scan.more, true);
+  watch.record(scan.scanId, scan.entries[0].idempotencyKey, cardId);
+  watch.ack(scan.scanId);
+  const rest = watch.scan();
+  assert.equal(rest.entries[0].occurrences, 10);
+  assert.equal(rest.entries[0].recordedCardId, cardId);
+});
+test('condition gate skips models for clean and durably receipted scans, surfaces failures', async () => {
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const gate = new AsyncFunction('exec', fs.readFileSync(path.join(__dirname, 'server-error-watch-trigger.js'), 'utf8'));
+  let calls = 0;
+  const scan = { scanId: 'a'.repeat(64), entries: [] };
+  assert.deepEqual(await gate(async () => { calls++; return { aggregated: JSON.stringify(scan) }; }), { fire: false });
+  assert.equal(calls, 1);
+  scan.entries.push({ recordedCardId: cardId });
+  calls = 0;
+  assert.deepEqual(await gate(async () => ({ aggregated: JSON.stringify(++calls === 1 ? scan : { acknowledged: true }) })), { fire: false });
+  assert.equal(calls, 2);
+  scan.entries[0].recordedCardId = null;
+  assert.equal((await gate(async () => ({ aggregated: JSON.stringify(scan) }))).fire, true);
+  await assert.rejects(gate(async () => ({ exitCode: 1, aggregated: 'failure' })), /scan failed/);
+});

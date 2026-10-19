@@ -50,7 +50,7 @@ On an incident:
 3. For disk/archive failures, avoid deleting uploads/staging/account archives or forcing lifecycle jobs. Collect a protected disk copy and diagnose space/permissions. Fix capacity without silently changing retention.
 4. Roll back code/config only after considering restart data loss and preserving disk artifacts. Git rollback cannot restore in-memory application state. Record checks and unresolved limits before resuming access.
 
-No log rotation is installed. Keep existing logs owner-readable, monitor growth, and coordinate rotation with the offset-based watcher; same-size replacement/rotation can be missed. Do not silently truncate unresolved entries. A deployment supervisor's bounded stderr retention and rotation policy require separate operator setup.
+No log rotation is installed. Keep existing logs owner-readable, monitor growth, and coordinate rotation with the offset-based watcher; the watcher detects identity/anchor changes after migration, but rotation during a pending snapshot deliberately blocks acknowledgement until operator reconciliation. Bytes removed before scanning cannot be recovered. Do not silently truncate unresolved entries. A deployment supervisor's bounded stderr retention and rotation policy require separate operator setup.
 
 ## Filesystem salvage and recovery limits
 
