@@ -47,6 +47,15 @@ Connect through the Vite `/socket.io` proxy in development. Supply the bearer to
 | --- | --- | --- |
 | UI → server | `message:send` | `{ senderId, targetId, targetType, content, fileId? }`, optional acknowledgement. Sender must match the socket's authenticated user. Target type/ID, membership, content length (max 5,000 characters), attachment access, session, and a 60-message/minute socket limit are checked. Private first-contact requests reveal one message; up to five follow-ups are held pending acceptance. |
 | server → clients | `message:new` | Stored message `{ senderId, targetId, targetType, content, fileId, id, timestamp, fileName?, fileSize? }`. Public messages go to all connected clients; group messages to that group room; private messages to the two user rooms. |
+| server → same account's already-connected sockets | `user:login` | `{ userId, loginTime }`, with Unix epoch milliseconds. Emitted once after each successful ordinary `POST /api/login` (including registration), after session creation. No token, username, or other account data. Not emitted for failed/admin login or socket connection/reconnection. The new logging-in client initializes from its HTTP response; existing tabs refresh chats/DM requests. |
+| server → deactivated account's sockets | `user:expired` | `{ userId, expiredAt, reason }`, with Unix epoch milliseconds and `reason` either `"inactive"` or `"manual"`. Emitted once on first account deactivation, before socket disconnection, including inactivity and explicit account deletion. Not emitted for logout or session-token expiry. Client clears the matching account's local session/chat state and disconnects its socket. |
 | server → relevant user sockets | `chat:update` | Group-created/member-added/member-removed and DM request-decision updates. |
 
+Lifecycle events use the private `user:<userId>` room, never a global presence broadcast. They are best-effort, live-only notifications with no acknowledgement, persistence or replay; offline/newly connecting clients cannot rely on receiving them. Account deactivation revokes access even if archival fails; the archive worker retries without emitting another `user:expired`. `expiredAt` is the deactivation timestamp, not the bearer token's `expiresAt`. Session expiry/logout still disconnect sockets without either lifecycle event. This change does not add general offline-session recovery or alter browser-token storage.
+
 The UI also polls chat lists/history every two seconds. Keep this document synchronized with server validation, payloads, room routing, and UI wrappers when the interface changes.
+
+
+### Account-event verification
+
+From `chat-server/`, run `node --test realtime.test.js` for isolated login routing, failed-login/admin/reconnect exclusions, multi-tab account deactivation before disconnect, archive failure/retry, and session-vs-account expiry checks. From `chat-ui/`, run `node --test tests/accountEvents.test.js` for identity filtering and listener cleanup, and `npm run build` for bundle validation. These are automated protocol/subscription checks, not a real-browser interaction test.

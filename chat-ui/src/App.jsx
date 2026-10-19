@@ -4,6 +4,7 @@ import Sidebar from './components/Sidebar';
 import ChatWindow from './components/ChatWindow';
 import { authService } from './services/auth';
 import { chatService } from './services/chatService';
+import { subscribeAccountEvents } from './services/accountEvents';
 
 function App() {
   const [session, setSession] = useState(null);
@@ -16,6 +17,24 @@ function App() {
   const [usernamesMap, setUsernamesMap] = useState({}); // { [userId]: username }
   const [dmRequests, setDmRequests] = useState([]);
   const [failedMessages, setFailedMessages] = useState([]);
+
+  const clearLocalSession = useCallback(() => {
+    authService.clearSession();
+    chatService.disconnect();
+    setSession(null);
+    setChats({ public: null, groups: [], privates: [] });
+    setActiveChat(null);
+    setMessages([]);
+    setUsernamesMap({});
+    setDmRequests([]);
+    setFailedMessages([]);
+    setIsSidebarOpen(false);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    authService.logout();
+    clearLocalSession();
+  }, [clearLocalSession]);
 
   // 1. Check Session
   useEffect(() => {
@@ -44,7 +63,7 @@ function App() {
         alert("Session expired or server restarted. Please login again.");
       }
     }
-  }, [session, activeChat]);
+  }, [session, activeChat, handleLogout]);
 
   const loadDMRequests = useCallback(async () => {
     if (!session) return;
@@ -119,12 +138,17 @@ function App() {
     socket.on('message:new', handleNewMessage);
     const handleChatUpdate = () => { loadChats(); loadDMRequests(); };
     socket.on('chat:update', handleChatUpdate);
+    const unsubscribeAccountEvents = subscribeAccountEvents(socket, session.userId, {
+      onLogin: handleChatUpdate,
+      onExpired: clearLocalSession
+    });
 
     return () => {
+      unsubscribeAccountEvents();
       socket.off('message:new', handleNewMessage);
       socket.off('chat:update', handleChatUpdate);
     };
-  }, [session, activeChat, loadChats, loadDMRequests]);
+  }, [session, activeChat, loadChats, loadDMRequests, clearLocalSession]);
 
   // 5. Build Usernames Map for Messages
   useEffect(() => {
@@ -150,14 +174,6 @@ function App() {
 
   const handleLogin = (newSession) => {
     setSession(newSession);
-  };
-
-  const handleLogout = () => {
-    authService.logout();
-    setSession(null);
-    setActiveChat(null);
-    setMessages([]);
-    setIsSidebarOpen(false);
   };
 
   const handleSelectChat = (chat) => {

@@ -499,6 +499,9 @@ app.post('/api/login', createRateLimiter({
             }
         }, EXPIRY_MS);
         sessionExpiryTimer.unref?.();
+        io.to(`user:${user.userId}`).emit('user:login', {
+            userId: user.userId, loginTime: user.lastLogin
+        });
         res.json({
             userId: user.userId,
             username: user.username,
@@ -642,7 +645,13 @@ function deleteAccount(userId, reason = 'manual') {
     };
     // Revoke access first. If disk archival fails, the account remains blocked and the
     // pending snapshot is retried by the lifecycle worker.
+    const firstDeactivation = !user.deletedAt;
     user.deletedAt = entry.deletedAt;
+    if (firstDeactivation) {
+        io.to(`user:${userId}`).emit('user:expired', {
+            userId, expiredAt: entry.deletedAt, reason: entry.reason
+        });
+    }
     for (const group of DB.groups) {
         if (!group.members.includes(userId)) continue;
         group.members = group.members.filter(memberId => memberId !== userId);

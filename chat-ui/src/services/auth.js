@@ -35,9 +35,11 @@ export const authService = {
         }
     },
 
+    clearSession: () => localStorage.removeItem(SESSION_KEY),
+
     logout: async () => {
         const headers = authService.getAuthHeaders();
-        localStorage.removeItem(SESSION_KEY);
+        authService.clearSession();
         try {
             await fetch(`${API_URL}/logout`, { method: 'POST', headers });
         } catch {

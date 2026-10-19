@@ -15,7 +15,7 @@ The UI posts username/password and, for new accounts, an invitation code to `POS
 
 ### Conversations and messages
 
-`App.jsx` loads chat lists, history, and incoming DM requests through `chatService.js`, refreshing every two seconds and processing `message:new` / `chat:update`. First-contact private messages create a pending relation: the first message is delivered, up to five subsequent messages remain hidden from the recipient, and the requester may accept or reject. Server acknowledgements report send failure; rejected/over-limit messages show the generic failure marker. After acceptance, the pair can chat normally. Detailed contracts are in [API](API.md).
+`App.jsx` loads chat lists, history, and incoming DM requests through `chatService.js`, refreshing every two seconds and processing `message:new` / `chat:update`. Private account-room `user:login` events refresh lists for existing tabs; `user:expired` is emitted before account-deactivation disconnect and clears the matching client session/chat state. `src/services/accountEvents.js` owns identity-filtered subscriptions and listener cleanup. These events are live-only, not global presence or session-token expiry notifications. First-contact private messages create a pending relation: the first message is delivered, up to five subsequent messages remain hidden from the recipient, and the requester may accept or reject. Server acknowledgements report send failure; rejected/over-limit messages show the generic failure marker. After acceptance, the pair can chat normally. Detailed contracts are in [API](API.md).
 
 ### Group membership and private lookup
 

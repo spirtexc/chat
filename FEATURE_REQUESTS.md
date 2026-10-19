@@ -4,6 +4,16 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Login and account-expiry realtime events
+
+- **Status:** Done (requested local-only implementation)
+- **Scope:** Workboard card `9160bc37-1f9e-4b37-afa7-86bbc8ef4d69`; local-only implementation, no publish/deploy.
+- **Behavior summary:** Account-scoped lifecycle notifications, not global online presence. Successful ordinary login notifies already-connected sockets for that user; account deactivation (inactivity or manual deletion) notifies that user's sockets before disconnect. Token expiry/logout remain separate and do not report account deletion.
+- **Acceptance criteria:** Minimal documented payloads contain no credentials; failed/admin logins, socket reconnects, logout and session expiry do not emit login/account-expiry notifications. Account notification is emitted once even if disk archival retries. Client refreshes account lists on login and clears the matching expired account's local session/chat state and socket. Other accounts are unaffected. Integration tests, client subscription tests and build pass; existing unrelated changes preserved.
+- **Verification:** Serial backend suite: 20 pass, 0 non-TODO failures, 2 existing executing failing authorization TODOs. New isolated realtime integration tests: 4 pass; client identity/subscription cleanup tests: 2 pass. Frontend production build and `npx eslint src/App.jsx src/services/accountEvents.js` pass; backend syntax and task-path whitespace checks pass. Whole-tree whitespace check still reports pre-existing CRLF/trailing-whitespace changes; unrelated files were preserved. Real-browser account-event interaction was not verified.
+- **Commit / release:** Local implementation complete; commit reference recorded after creation. No push, deploy, live restart or release.
+
+
 ### Repair Tailnet administrator preview origin rejection
 
 - **Status:** Needs your verification
