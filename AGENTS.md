@@ -26,6 +26,16 @@ Use one of these states for each active request and keep it current:
 
 Do not say a change is committed, pushed, or released without a real Git commit, push, or release reference. Report what was changed and any checks actually performed; do not claim checks that were not run.
 
+## Parent and subagent workflow
+
+- Keep the parent agent responsive to the user. The parent owns communication, task decomposition, assignment, coordination, and integration; delegate coding work to a subagent even for small implementation tasks.
+- Keep dependent **edit → check → local commit** steps in one sequential subagent lane. Do not create separate agents for these stages just to increase parallelism. Follow the existing verification, documentation, and Git rules throughout that lane.
+- Run two or three lanes concurrently when tasks belong to independent domains and can proceed independently. Give each lane a bounded write scope, expected result, and verification requirements; do not force parallel work where dependencies make it sequential.
+- If a lane discovers shared files, interfaces, or dependencies that could overlap another lane, report the affected scope to the parent before overlapping edits. Pause only the affected portion while unrelated work continues. The parent coordinates ownership and handoffs; workers do not independently coordinate cross-worker changes.
+- Once the owning lane finishes, the parent integrates and rechecks the combined result, or gives the existing subagent a follow-up task to finish the dependent work. Do not start another agent solely to replace a lane that can continue the task.
+- Routine decomposition, waiting, integration, and reassignment do not require user approval. Keep the user informed of meaningful findings and blockers, and retain any separately required approval for destructive or outbound actions.
+- Treat subagent reports as inputs to integration, not proof of completion. Report only outcomes supported by inspected changes, actual checks, and real commit references.
+
 ## Local Git, changelog, and GitHub Releases
 
 - Keep the user's request and status in `FEATURE_REQUESTS.md`; write completed user-facing changes in `CHANGELOG.md` with the relevant short Git commit hash.
