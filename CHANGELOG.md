@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Replace backend auto-repair with Nemotron-only sanitized log classification and idempotent Workboard backlog creation. Confirmed card receipts gate checkpoints; clean scans have a deterministic condition gate, and monitoring history stays visible. Real provider/tool lifecycle and five isolated checks passed; natural timer/restart recovery not observed. No application repair, restart, push or deployment. Commit: `0f75a40`.
+
 - Click masked administrator invitation tokens to copy full original codes on demand; default to usable codes only with a “Show unusable codes” toggle including expired/redeemed/revoked history; toggle ascending/descending from all five headers. Build/lint, frontend/lifecycle and Chromium clipboard/error/filter/sort checks pass. New backend API activation awaits an approved restart/reset; no live restart or public release. Commit: `76726c9`.
 
 - Verify saved user sessions with the backend before opening chat, clear matching cached login/chat state on protected API 401, socket authentication rejection or local expiry, and propagate logout across tabs. Preserve tokens during network/non-auth errors with initial-verification Retry; ignore stale old-token responses. Frontend unit/build/lint, isolated real-restart browser checks and read-only Tailnet stale-token checks passed. No live backend restart or data reset. Commit: `c28fb80`.

@@ -107,5 +107,6 @@ Move completed requests here after release, retaining their commit and release r
 ### Backend error monitor: classify logs and create Workboard backlog only
 
 - **Status:** Done (local monitoring configuration; no deployment).
+- **Commit:** `0f75a40` (local-only).
 - **Behavior / acceptance criteria:** Existing 30-minute backend error watch uses only OpenRouter Nemotron free to classify bounded sanitized new logs and create idempotent normal backlog cards on `chat-website-readiness`; never repairs code, dispatches/claims work or starts hidden workers. Confirmed card receipts gate checkpoint advancement; create failure retains pending errors. Keep persistent visible monitoring history and preserve unrelated automation/Git state.
 - **Verification:** Real Nemotron read-only tool smoke and synthetic error→card→duplicate retry→receipt/ack→empty repeat passed. Actual rejected create retained isolated offset0/pending1. Five isolated regression tests passed. Real headless clean gate executed without model; natural 30-minute tick/restart recovery not observed. See [monitor evidence](scripts/server-error-watch-verification.md) for exact runs and capability limits. No production log mutation, application repair, push/deploy or live backend restart.
