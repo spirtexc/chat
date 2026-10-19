@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Verify saved user sessions with the backend before opening chat, clear matching cached login/chat state on protected API 401, socket authentication rejection or local expiry, and propagate logout across tabs. Preserve tokens during network/non-auth errors with initial-verification Retry; ignore stale old-token responses. Frontend unit/build/lint, isolated real-restart browser checks and read-only Tailnet stale-token checks passed. No live backend restart or data reset. Commit: `c28fb80`.
+
 - Auto-dismiss administrator success notices after five seconds and clear them across navigation; add admin-only masked invitation history with generator/timestamps/status, opt-in expired codes and periodic/manual refresh. Preserve code copying, single-use redemption and quotas. Build/lint, lifecycle and isolated browser checks passed; private preview backend restarted after owner approval of its memory-only data reset; real admin UI verification remains pending. Commit: `2534274`.
 
 - Add private same-account `user:login` and `user:expired` realtime notifications, refresh existing tabs on login, and clear local chat/session state before account-deactivation disconnect. Document live-only contracts and add protocol/client subscription tests. Local-only; no deployment. Commit: `43cc0c4`.
