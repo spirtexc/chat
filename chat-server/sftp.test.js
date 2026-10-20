@@ -21,6 +21,29 @@ test('shared inactivity, never-expire, quota and isolation descriptors',()=>{
     assert.throws(()=>sftp.validatePolicy({quotaBytes:1,neverExpires:'yes'}));
     assert.equal(sftp.validatePolicy({quotaBytes:7,neverExpires:true}).sftpQuotaBytes,7);
 });
+test('protocol admission serializes successful activity with expiry; failures/replay cannot renew',()=>{
+    const user={userId:'user_100_0000000000000009',username:'admission',registerDate:100,lastActivityAt:200};
+    const token=sftp.begin(user,100,299);assert(token);
+    assert(!sftp.expired(user,100,301));
+    assert.equal(sftp.begin(user,100,301),null); // Cannot chain failed work across expiry.
+    const reloaded=structuredClone(user); // Other rolled-back transactions may replace DB objects.
+    assert(sftp.finish(reloaded,token,true,350));assert.equal(reloaded.lastActivityAt,350);
+    assert(!sftp.finish(reloaded,token,true,351));assert(!sftp.expired(reloaded,100,449));
+    const failure=sftp.begin(reloaded,100,449);assert(failure);
+    assert(sftp.finish(reloaded,failure,false,451));assert.equal(reloaded.lastActivityAt,350);
+    assert(sftp.expired(reloaded,100,451));
+    const timeout=sftp.begin(reloaded,1000,500);assert(timeout);
+    assert(sftp.expired(reloaded,100,2501));assert(!sftp.finish(reloaded,timeout,true,2501));
+    reloaded.lastActivityAt=3000;const stale=sftp.begin(reloaded,100,3001);reloaded.sftpSpaceId='f'.repeat(32);
+    assert(!sftp.finish(reloaded,stale,true,3002));assert.equal(reloaded.lastActivityAt,3000);
+});
+test('upstream one-use tickets reject real passwords, replay, expiry and wrong generation',()=>{
+    const user={userId:'user_100_0000000000000011',username:'ticket'};
+    assert(!sftp.redeem(user,'website-password',100));
+    const good=sftp.ticket(user,100);assert(sftp.redeem(user,good,101));assert(!sftp.redeem(user,good,102));
+    assert(!sftp.redeem(user,sftp.ticket(user,100),5101));
+    const old=sftp.ticket(user,100);user.sftpSpaceId='e'.repeat(32);assert(!sftp.redeem(user,old,101));
+});
 test('personal-space ledger tombstones persist and cannot resurrect/purge live homes',()=>{
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'sftp-ledger-'));
     try{
@@ -47,7 +70,7 @@ test('listener/config restricts protocols, hooks and network',()=>{
 });
 async function port(){return new Promise(resolve=>{const server=net.createServer();server.listen(0,'127.0.0.1',()=>{const value=server.address().port;server.close(()=>resolve(value));});});}
 async function eventually(work,ms=6000){const until=Date.now()+ms;let error;while(Date.now()<until){try{return await work();}catch(e){error=e;await sleep(80);}}throw error;}
-test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore and fail-closed outage',{skip:!process.env.SFTPGO_TEST_BINARY,timeout:60000},async()=>{
+test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore and fail-closed outage',{skip:!process.env.SFTPGO_TEST_BINARY,timeout:90000},async t=>{
     const {Client}=require(process.env.SFTP_TEST_SSH2 || 'ssh2');
     const base=fs.mkdtempSync(path.join(os.tmpdir(),'chat-sftp-protocol-')),data=path.join(base,'web'),root=path.join(base,'personal');
     const webPort=await port(),sftpPort=await port(),control=await port(),origin=`http://127.0.0.1:${webPort}`;
@@ -69,8 +92,13 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
         supervisor=run('../scripts/sftp-supervisor.js',__dirname);
         await eventually(async()=>{const result=await call('/api/admin/users',null,admin);assert(result.data.sftp.available,logs);});
         const alice=await eventually(()=>connect('alice')),bob=await connect('bob');
+        const upstream=JSON.parse(fs.readFileSync(path.join(root,'service','gateway.json'),'utf8')).upstreamPort;
+        await assert.rejects(new Promise((resolve,reject)=>{const client=new Client();client.on('error',error=>{client.destroy();reject(error);});client.on('ready',()=>{client.destroy();resolve();});client.connect({host:'127.0.0.1',port:upstream,username:'alice',password:'sftp-pass-123',readyTimeout:2000,hostVerifier:()=>true});}));
         await upload(alice.ftp,'alice-private',Buffer.alloc(48,65));await upload(bob.ftp,'bob-private',Buffer.from('bob-secret'));
         assert.equal((await op(alice.ftp,'readdir','.')).some(f=>f.filename==='alice-private'),true);
+        assert.deepEqual(await op(alice.ftp,'readFile','alice-private'),Buffer.alloc(48,65));
+        const bulk=Buffer.alloc(262144,83);await upload(bob.ftp,'bulk-transfer',bulk);
+        assert.deepEqual(await op(bob.ftp,'readFile','bulk-transfer'),bulk);await op(bob.ftp,'unlink','bulk-transfer');
         await assert.rejects(op(alice.ftp,'stat','../bob-private'));await assert.rejects(op(alice.ftp,'symlink','/','escape'));
         await new Promise(resolve=>alice.client.exec('id',error=>{assert(error);resolve();}));
         await assert.rejects(upload(alice.ftp,'too-large',Buffer.alloc(1024)));
@@ -90,6 +118,31 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
         const bobPinned=await connect('bob');assert.equal((await op(bobPinned.ftp,'stat','bob-private')).size,10); // pinned outlives inactivity
         assert.equal((await call(`/api/admin/accounts/${users.alice.userId}/restore`,{},admin)).status,200);
         await sleep(700);const restored=await eventually(()=>connect('alice'));assert.equal((await op(restored.ftp,'readdir','.')).length,0);
+        for(const paused of [false,true]) await t.test(`last-moment stat survives immediate disconnect${paused?' plus 900ms supervisor pause':''}`,async()=>{
+            const username=paused?'boundarypause':'boundarydisconnect';
+            const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;
+            const user=(await call('/api/login',{username,password:'sftp-pass-123',inviteCode:invite})).data;
+            const active=await eventually(()=>connect(username));
+            await upload(active.ftp,'keep-private',Buffer.from('acknowledged bytes'));
+            const previous=(await call('/api/admin/users',null,admin)).data.users.find(row=>row.username===username).expiresAt;
+            await sleep(Math.max(0,previous-Date.now()-650));
+            if(paused)supervisor.kill('SIGSTOP');
+            try {
+                await sleep(Math.max(0,previous-Date.now()-200));
+                assert.equal((await op(active.ftp,'stat','keep-private')).size,18);
+                active.client.destroy();
+                await sleep(Math.max(0,previous-Date.now()+250));
+            } finally {if(paused)supervisor.kill('SIGCONT');}
+            const row=(await call('/api/admin/users',null,admin)).data.users.find(row=>row.username===username);
+            assert(row && row.expiresAt>previous,'successful stat must durably move the shared deadline');
+            const db=new (require('better-sqlite3'))(path.join(data,'identity.sqlite'),{readonly:true});
+            try {assert.equal(JSON.parse(db.prepare("SELECT json FROM records WHERE collection='users' AND id=?").get(username).json).lastActivityAt,row.lastActivityAt);} finally {db.close();}
+            const homes=fs.readdirSync(path.join(root,'homes')).filter(name=>name.startsWith(user.userId+'_'));
+            assert.equal(homes.length,1);assert.equal(fs.readFileSync(path.join(root,'homes',homes[0],'keep-private'),'utf8'),'acknowledged bytes');
+            assert(!(await call('/api/admin/accounts',null,admin)).data.archived.some(row=>row.userId===user.userId));
+            await sleep(Math.max(0,row.expiresAt-Date.now()+800));
+            await eventually(()=>assert(!fs.readdirSync(path.join(root,'homes')).some(name=>name.startsWith(user.userId+'_'))));
+        });
         // A wedged control plane is killed by the independent supervisor watchdog.
         if (process.platform === 'linux') {
             const guardianPid=Number(fs.readFileSync(`/proc/${supervisor.pid}/task/${supervisor.pid}/children`,'utf8').trim().split(' ')[0]);assert(guardianPid>0);

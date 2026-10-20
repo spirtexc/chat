@@ -501,21 +501,30 @@ maintenanceTimer.unref?.();
 
 // SFTP control is loopback-only with a dedicated secret, never a website bearer token.
 // Run under the same durable writer gate but use a separate route to avoid user-auth refresh.
-app.post('/internal/sftp/:action', createRateLimiter({windowMs:60_000,limit:600}), async (req,res) => {
+app.post('/internal/sftp/:action', async (req,res) => {
     if (!sftpConfig || !sftp.authorized(req,sftpConfig.secret)) return res.status(403).json({error:'Forbidden'});
     try {
         const result = await gate.run(() => {
             const now = Date.now();
+            if (req.params.action === 'begin' || req.params.action === 'finish') {
+                const {username, space, token, success} = req.body || {};
+                const user = DB.users[username];
+                if (!user || user.deletedAt || sftp.space(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
+                if (req.params.action === 'finish') {
+                    if (typeof token !== 'string' || typeof success !== 'boolean') return null;
+                    return sftp.finish(user,token,success,now) ? {accepted:true} : null;
+                }
+                if (!sftpHealth.serviceUp || now-sftpHealth.at>2500 || sftpHealth.error) return null;
+                const admission = sftp.begin(user,ACCOUNT_INACTIVITY_MS,now);
+                return admission ? {token:admission} : null;
+            }
             if (req.params.action === 'tick') {
                 const {connections = [], usage = {}, revoked = [], managed = [], serviceUp = false, error = null} = req.body || {};
                 if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
                 sftpHealth.revoked = new Set(revoked);
                 for (const user of Object.values(DB.users)) {
-                    // Never let an activity observed after expiry rescue a dead account.
+                    // REST connection snapshots are usage/health only, never activity authority.
                     if (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)) continue;
-                    for (const connection of connections) {
-                        if (connection.username === user.username && Number.isSafeInteger(connection.last_activity) && connection.last_activity <= now && connection.last_activity > (user.lastActivityAt || 0)) user.lastActivityAt = connection.last_activity;
-                    }
                     if (sftpHealth.revoked.has(sftp.space(user))) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
                 }
                 purgeInactiveUsers(now);
@@ -523,12 +532,17 @@ app.post('/internal/sftp/:action', createRateLimiter({windowMs:60_000,limit:600}
                 gate.defer(() => { Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed)}); });
                 return {users:Object.values(DB.users).filter(user => !sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)).map(user => ({userId:user.userId,space:sftp.space(user),username:user.username,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA}))};
             }
-            if (req.params.action !== 'auth') return null;
+            if (!['auth','gateway-auth'].includes(req.params.action)) return null;
             if (!sftpHealth.serviceUp || now - sftpHealth.at > 2500 || sftpHealth.error) return null;
             const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = req.body || {};
             if (typeof username !== 'string' || username.length > 32 || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
             const user = DB.users[username];
             if (!user || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(sftp.space(user)) || !sftpHealth.managed.has(sftp.space(user))) return null;
+            if (req.params.action === 'auth') {
+                if (!sftp.redeem(user,password,now)) return null;
+                user.lastActivityAt=now;
+                return sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS);
+            }
             const key = `${String(ip || '').slice(0,64)}:${username}`;
             let bucket = sftpAuthFailures.get(key);
             if (bucket && bucket.until > now && bucket.count >= 10) return null;
@@ -538,8 +552,7 @@ app.post('/internal/sftp/:action', createRateLimiter({windowMs:60_000,limit:600}
             if (sftpAuthFailures.size > 4096) return null;
             if (!passwordMatches(user.passwordHash,password)) return null;
             sftpAuthFailures.delete(key);
-            user.lastActivityAt = now;
-            return sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS);
+            return {...sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS),upstreamPassword:sftp.ticket(user,now)};
         });
         if (!result) return res.status(403).json({error:'SFTP authentication unavailable or denied'});
         res.set('Cache-Control','no-store').json(result);

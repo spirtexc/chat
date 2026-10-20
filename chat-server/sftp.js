@@ -6,7 +6,43 @@ const { assertNoSymlinks } = require('./storage');
 const DEFAULT_QUOTA = 5_000_000_000;
 const MAX_QUOTA = 1_000_000_000_000_000;
 const deadline = (user, inactivity) => user.neverExpires === true ? null : (user.lastActivityAt || user.lastLogin || user.registerDate) + inactivity;
-const expired = (user, inactivity, now = Date.now()) => !!user.deletedAt || (deadline(user, inactivity) !== null && deadline(user, inactivity) <= now);
+// Short-lived protocol admissions arbitrate in the same writer gate as account expiry.
+// They are intentionally not restored: after backend restart all old finishes fail closed.
+const admissions = new Map();
+function pending(user, now) {
+    for (const [token, entry] of admissions) {
+        if (entry.until <= now) admissions.delete(token);
+        else if (entry.userId === user.userId && entry.space === space(user)) return true;
+    }
+    return false;
+}
+const expired = (user, inactivity, now = Date.now()) => !!user.deletedAt || (deadline(user, inactivity) !== null && deadline(user, inactivity) <= now && !pending(user, now));
+function begin(user, inactivity, now = Date.now()) {
+    for (const [token, entry] of admissions) if (entry.until <= now) admissions.delete(token);
+    if (user.deletedAt || (deadline(user,inactivity) !== null && deadline(user,inactivity) <= now) || admissions.size >= 64) return null;
+    const token = crypto.randomBytes(32).toString('hex');
+    admissions.set(token, {userId:user.userId, space:space(user), until:now+2000});
+    return token;
+}
+function finish(user, token, success, now = Date.now()) {
+    const entry = admissions.get(token);
+    admissions.delete(token);
+    if (!entry || entry.userId !== user.userId || entry.until <= now || entry.space !== space(user) || user.deletedAt) return false;
+    if (success) user.lastActivityAt = Math.max(user.lastActivityAt || 0, now);
+    return true;
+}
+// Loopback upstream is not a bypass: SFTPGo accepts one-use gateway tickets only.
+const tickets = new Map();
+function ticket(user, now = Date.now()) {
+    for (const [key, value] of tickets) if(value.until<=now)tickets.delete(key);
+    if(tickets.size>=128)throw new Error('SFTP authentication busy');
+    const value=crypto.randomBytes(32).toString('hex');
+    tickets.set(value,{userId:user.userId,space:space(user),until:now+5000});return value;
+}
+function redeem(user, value, now = Date.now()) {
+    const entry=tickets.get(value);tickets.delete(value);
+    return !!entry && entry.until>now && entry.userId===user.userId && entry.space===space(user);
+}
 function space(user) { if (!/^user_[0-9]+_[a-f0-9]{16}$/.test(user.userId || '') || (user.sftpSpaceId && !/^[a-f0-9]{32}$/.test(user.sftpSpaceId))) throw new Error('Invalid SFTP account identity'); if (!user.sftpSpaceId) user.sftpSpaceId = crypto.randomBytes(16).toString('hex'); return `${user.userId}_${user.sftpSpaceId}`; }
 function validatePolicy(body) {
     if (!body || typeof body.neverExpires !== 'boolean' || !Number.isSafeInteger(body.quotaBytes) || body.quotaBytes < 1 || body.quotaBytes > MAX_QUOTA) throw new Error('Provide neverExpires and an integer quotaBytes between 1 and 1000000000000000');
@@ -34,4 +70,4 @@ function descriptor(user, root, inactivity) {
         permissions:{'/':['list','download','upload','overwrite','delete','rename','create_dirs']},
         filters:{denied_login_methods:['publickey','keyboard-interactive','publickey+password','publickey+keyboard-interactive'], denied_protocols:['FTP','DAV','HTTP'], user_type:''}, filesystem:{provider:0}};
 }
-module.exports = {DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};
+module.exports = {begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};

@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawn} = require('node:child_process');
+const net = require('node:net');
+const {utils} = require('../chat-server/node_modules/ssh2');
 const {assertNoSymlinks, syncFile} = require('../chat-server/storage');
 const SPACE = /^user_[0-9]+_[a-f0-9]{16}_[a-f0-9]{32}$/;
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
@@ -74,22 +76,34 @@ async function main() {
     const lock = path.join(root,'.supervisor-lock');
     // Crash leftovers require deliberate operator inspection, not automatic concurrent ownership.
     fs.mkdirSync(lock,{mode:0o700}); fs.writeFileSync(path.join(lock,'pid'),String(process.pid),{mode:0o600});
-    let child = null, stopped = false, fault = null, apiToken = null, tokenAt = 0, lastHealthy = 0, killPromise = null;
+    let child = null, gateway = null, stopped = false, fault = null, apiToken = null, tokenAt = 0, lastHealthy = 0, killPromise = null;
     const admin = 'chat-supervisor', passwordFile = path.join(serviceRoot,'admin.secret');
     assertNoSymlinks(passwordFile);
     const password = fs.existsSync(passwordFile) ? fs.readFileSync(passwordFile,'utf8') : crypto.randomBytes(32).toString('hex');
     if (!fs.existsSync(passwordFile)) {fs.writeFileSync(passwordFile,password,{mode:0o600,flag:'wx'}); syncFile(passwordFile); syncFile(serviceRoot);}
     const options = {backend:backend.replace(/\/$/,''),secret,bind:process.env.SFTP_BIND || '127.0.0.1',port:Number(process.env.SFTP_PORT || 2022),controlPort:Number(process.env.SFTP_CONTROL_PORT || 18080),root,admin,password};
-    const config = configuration(options); config.smtp={templates_path:path.join(path.dirname(executable),'templates')}; atomic(path.join(serviceRoot,'sftpgo.json'),config);
-    const kill = async () => { if (killPromise) return killPromise; const current = child; child = null; if (!current || current.exitCode !== null || current.signalCode !== null) return; killPromise = new Promise(resolve => {current.once('exit',resolve);current.kill('SIGKILL');});try{await killPromise;}finally{killPromise=null;} };
+    const hostKey=path.join(serviceRoot,'gateway_host_ed25519');assertNoSymlinks(hostKey);
+    if(!fs.existsSync(hostKey)){fs.writeFileSync(hostKey,utils.generateKeyPairSync('ed25519').private,{mode:0o600,flag:'wx'});syncFile(hostKey);syncFile(serviceRoot);}
+    const upstreamPort=await new Promise((resolve,reject)=>{const probe=net.createServer();probe.on('error',reject);probe.listen(0,'127.0.0.1',()=>{const port=probe.address().port;probe.close(()=>resolve(port));});});
+    const config = configuration(options);
+    config.sftpd.bindings=[{address:'127.0.0.1',port:upstreamPort}];config.sftpd.host_keys=[hostKey]; config.smtp={templates_path:path.join(path.dirname(executable),'templates')}; atomic(path.join(serviceRoot,'sftpgo.json'),config);
+    const kill = async () => {
+        if (killPromise) return killPromise;
+        const children=[child,gateway];child=null;gateway=null;
+        killPromise=Promise.all(children.map(current=>{
+            if(!current || current.exitCode!==null || current.signalCode!==null)return;
+            return new Promise(resolve=>{current.once('exit',resolve);current.kill('SIGKILL');});
+        }));
+        try {await killPromise;} finally {killPromise=null;}
+    };
     const request = async (address,init={}) => {const response = await fetch(address,{...init,signal:AbortSignal.timeout(900)}); if (!response.ok) throw new Error('Control request failed'); return response.status === 204 ? null : response.json();};
     const api = async (endpoint,init={}) => {
         if (!apiToken || Date.now()-tokenAt > 300_000) {const value = await request(`http://127.0.0.1:${options.controlPort}/api/v2/token`,{headers:{Authorization:`Basic ${Buffer.from(`${admin}:${password}`).toString('base64')}`}}); apiToken=value.access_token;tokenAt=Date.now();}
         return request(`http://127.0.0.1:${options.controlPort}/api/v2${endpoint}`,{...init,headers:{Authorization:`Bearer ${apiToken}`,'Content-Type':'application/json'}});
     };
     const report = body => request(`${options.backend}/internal/sftp/tick`,{method:'POST',headers:{Authorization:`Bearer ${secret}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const purgeDue = async (serviceUsers=[], authoritative=true) => {
-        for (const id of registry.due(Date.now(),authoritative)) {
+    const purgeDue = async (serviceUsers=[]) => {
+        for (const id of registry.due(Date.now(),false)) {
             const entry = registry.entries[id];
             if (entry.purgedAt && !fs.existsSync(registry.home(id))) continue;
             if (child) {
@@ -104,7 +118,7 @@ async function main() {
             }
         }
     };
-    const renewLease = () => { if(child?.stdin?.writable) child.stdin.write(`${process.hrtime.bigint()/1_000_000n+2500n}\n`); };
+    const renewLease = () => { for(const current of [child,gateway]) if(current?.stdin?.writable) current.stdin.write(`${process.hrtime.bigint()/1_000_000n+2500n}\n`); };
     const watchdog=setInterval(()=>{if(lastHealthy && Date.now()-lastHealthy>2500 && child){fault='SFTP stopped: authoritative control lease expired';void kill();}},100);watchdog.unref();
     const cleanup = async () => {if(stopped)return;stopped=true;clearInterval(watchdog);await kill();fs.unlinkSync(path.join(lock,'pid'));fs.rmdirSync(lock);};
     process.once('SIGTERM',()=>cleanup().then(()=>process.exit())); process.once('SIGINT',()=>cleanup().then(()=>process.exit()));
@@ -115,10 +129,15 @@ async function main() {
         child.stdin.on('error',()=>{fault='SFTP lease guardian unavailable';});
         child.on('error',()=>{fault='SFTPGo failed to start';child=null;});
         for(let attempts=0;attempts<50;attempts++){try{await api('/connections');break;}catch{if(attempts===49)throw new Error('SFTPGo startup failed');await delay(100);}}
+        const gatewayConfig=path.join(serviceRoot,'gateway.json');
+        atomic(gatewayConfig,{backend:options.backend,secret,bind:options.bind,port:options.port,upstreamPort,hostKey,upstreamKey:utils.parseKey(fs.readFileSync(hostKey)).getPublicSSH().toString('base64')});
+        const gatewayLog=fs.openSync(path.join(serviceRoot,'gateway.log'),'a',0o600);
+        gateway=spawn('/usr/bin/python3',['-I',path.join(__dirname,'sftp-child.py'),String(process.pid),process.execPath,path.join(__dirname,'sftp-gateway.js'),gatewayConfig],{cwd:serviceRoot,env:{PATH:process.env.PATH},stdio:['pipe',gatewayLog,gatewayLog]});fs.closeSync(gatewayLog);
+        gateway.stdin.on('error',()=>{fault='SFTP gateway guardian unavailable';});gateway.on('error',()=>{fault='SFTP gateway failed';});
         lastHealthy=Date.now(); renewLease();
         while(!stopped){
             try {
-                if(fault || !child || child.exitCode !== null || child.signalCode !== null) throw new Error(fault || 'SFTPGo stopped');
+                if(fault || !child || child.exitCode !== null || child.signalCode !== null || !gateway || gateway.exitCode !== null || gateway.signalCode !== null) throw new Error(fault || 'SFTPGo stopped');
                 // Control failures kill the child before local expiry/purge proceeds.
                 const connections = await api('/connections');
                 const serviceUsers=[];
@@ -141,7 +160,7 @@ async function main() {
                 console.error(fault);
             }
             if(fault){
-                try{const result=await report({serviceUp:false,error:fault,revoked:registry.revoked()});registry.observe(result.users);await purgeDue();}catch{try{await purgeDue([],false);}catch{console.error('Personal-file purge failed; retry pending');}}
+                try{const result=await report({serviceUp:false,error:fault,revoked:registry.revoked()});registry.observe(result.users);await purgeDue();}catch{try{await purgeDue([]);}catch{console.error('Personal-file purge failed; retry pending');}}
             }
             await delay(500);
         }
