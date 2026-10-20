@@ -4,6 +4,8 @@ A prototype chat application with a React/Vite browser UI and a Node.js/Express 
 
 ## Run locally
 
+繁體中文逐步說明：[伺服器啟動指南](docs/RUN.md)。
+
 Requirements: Node.js 20+ supported by better-sqlite3 12.4.1, npm, and native-addon support (verified here on Node 24.21.0/Linux ARM64). Do not restart the existing preview for setup; read the [cutover boundary](docs/STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan) first. Open two terminals from this directory.
 
 ```sh

@@ -4,6 +4,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### 伺服器啟動說明文件
+
+- **Status:** Needs your verification
+- **Behavior / acceptance criteria:** 在 `docs/` 新增繁體中文啟動指南，包含安裝前提、前後端分開啟動、網址與健康檢查、環境設定、停止與排錯；README 和 Operations 可找到入口。命令依目前原始碼核對，不啟動或重啟服務、不修改配置、不部署。明確保留舊記憶體程序的匯出／切換限制。
+- **Scope:** Documentation only; existing operations/source are sufficient, no custom startup tooling or new dependency.
+- **Outcome / verification:** [繁體中文啟動指南](docs/RUN.md) 已完成並連結；命令、設定與連結依目前原始碼核對。請檢視步驟是否清楚；未啟動／重啟服務、安裝套件或執行 runtime 測試，未推送／部署／發布。
+
+
+
 ### Durable storage and backup/restore
 
 - **Status:** Needs your verification (local implementation; Astra round 2 passes both findings and scoped Luna UI acceptance complete; owner verification and live activation/cutover separate).

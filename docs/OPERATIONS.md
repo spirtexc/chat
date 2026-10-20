@@ -2,6 +2,8 @@
 
 ## Local development
 
+For a Traditional Chinese step-by-step guide to installation, startup, health checks and stopping, see [伺服器啟動指南](RUN.md). The existing memory-only preview must not be restarted as part of setup.
+
 Run backend and frontend in separate terminals:
 
 ```sh
