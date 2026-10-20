@@ -2,7 +2,7 @@
 
 ## Local development
 
-For a Traditional Chinese step-by-step guide to installation, startup, health checks and stopping, see [伺服器啟動指南](RUN.md). The existing memory-only preview must not be restarted as part of setup.
+After installing dependencies, use [Windows run.bat](run.bat) or executable [Linux run.sh](run.sh) for local startup. These check the default ports without terminating existing services. For a Traditional Chinese step-by-step guide to installation, startup, health checks and stopping, see [伺服器啟動指南](RUN.md). The existing memory-only preview must not be restarted as part of setup.
 
 Run backend and frontend in separate terminals:
 

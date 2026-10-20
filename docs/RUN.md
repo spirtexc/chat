@@ -1,8 +1,24 @@
 # 伺服器啟動指南
 
-本指南說明目前原始碼的本機開發啟動方式，前端與後端須分開運行。這不是正式部署程序；完整維運請參閱 [Operations](OPERATIONS.md)。
+本指南說明目前原始碼的本機開發啟動方式，可用啟動檔一併開啟前後端，也可手動分開運行。這不是正式部署程序；完整維運請參閱 [Operations](OPERATIONS.md)。
 
 > **現有預覽服務：不要直接停止或重啟。** 目前舊程序仍把帳號、邀請碼及訊息等資料放在記憶體，沒有受支援的一致性匯出工具。切換前必須有另行審查的匯出／匯入方案，或由擁有人明確接受記憶體資料遺失。以下命令只適用於已確認沒有舊程序衝突的本機環境；不是重啟既有服務的授權。詳見 [受控切換計畫](STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan)。
+
+## 一鍵啟動檔
+
+完成下方 Node.js／依賴安裝準備後：
+
+- **Windows：** 雙擊本目錄的 [run.bat](run.bat)，分別開啟後端與前端兩個命令視窗。停止時在**兩個視窗**各按 `Ctrl+C`；其中一個退出不會自動停止另一個。
+- **Linux（目前主機）：** 在終端執行 `./docs/run.sh`（或雙擊後選「在終端執行」，取決於桌面設定）。需 Bash 4.3+ 與 `setsid`；`Ctrl+C` 或任一服務退出會停止本次啟動的兩個服務，不影響既有程序。
+- 頁面：`http://127.0.0.1:5173/`；管理頁：`http://127.0.0.1:5173/admin`。
+
+兩個啟動檔都會依自身位置尋找專案，不要求目前工作目錄。啟動前檢查 Node/npm、必要依賴與 `3000`／`5173` 埠號；被占用就拒絕啟動，**不殺程序、不自動安裝、不重啟既有服務**。預檢後仍可能有其他程序搶占埠號，請查看服務輸出；沒有自動重試或切換埠號。啟動使用既有 `npm start`、`npm run dev`，只支援本機 `HOST=127.0.0.1`、`PORT=3000` 與現有前端代理；其他環境設定沿用呼叫端，不自動載入 `.env`。啟動檔會使用既有／預設資料目錄，並非自動建立隔離資料；不得與其他後端共用資料目錄，也不會匯入舊記憶體資料。
+
+Linux 可由任意目錄執行完整路徑：
+
+```sh
+/home/spi/chat/docs/run.sh
+```
 
 ## 1. 啟動前準備
 
@@ -111,4 +127,4 @@ node --env-file=/absolute/private/chat-server.env server.js
 
 ## 文件核對範圍
 
-命令、路徑、設定與介面已對照目前的套件 scripts、鎖定檔、[後端](../chat-server/server.js)、[設定](../chat-server/runtime-config.js)、[資料儲存](../chat-server/storage.js)、[Vite 配置](../chat-ui/vite.config.js) 及 [健康檢查](../scripts/check-health.cjs)。本次只新增文件，未啟動／重啟服務、未安裝套件、未執行健康檢查或測試套件，也未部署。
+命令、路徑、設定與介面已對照目前的套件 scripts、鎖定檔、[後端](../chat-server/server.js)、[設定](../chat-server/runtime-config.js)、[資料儲存](../chat-server/storage.js)、[Vite 配置](../chat-ui/vite.config.js) 及 [健康檢查](../scripts/check-health.cjs)。啟動檔經 Bash／Node 語法檢查及隔離 stub 啟動／停止與錯誤路徑驗證；未啟動／重啟實際服務、未安裝套件、未執行應用程式測試套件，也未部署。此 Linux 主機沒有 `cmd.exe`，Windows 雙擊執行仍待實機驗證。

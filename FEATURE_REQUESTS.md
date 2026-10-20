@@ -4,13 +4,13 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
-### 伺服器啟動說明文件
+### 可執行伺服器啟動檔（Windows .bat／Linux .sh）
 
 - **Status:** Needs your verification
-- **Behavior / acceptance criteria:** 在 `docs/` 新增繁體中文啟動指南，包含安裝前提、前後端分開啟動、網址與健康檢查、環境設定、停止與排錯；README 和 Operations 可找到入口。命令依目前原始碼核對，不啟動或重啟服務、不修改配置、不部署。明確保留舊記憶體程序的匯出／切換限制。
-- **Scope:** Documentation only; existing operations/source are sufficient, no custom startup tooling or new dependency.
-- **Commit / release:** `75afc89`; local documentation only, not pushed/deployed/released.
-- **Outcome / verification:** [繁體中文啟動指南](docs/RUN.md) 已完成並連結；命令、設定與連結依目前原始碼核對。請檢視步驟是否清楚；未啟動／重啟服務、安裝套件或執行 runtime 測試，未推送／部署／發布。
+- **User clarification:** 要類似 Windows `.bat` 的啟動檔，不只是說明文件。
+- **Behavior / acceptance criteria:** `docs/run.bat` 開啟前後端命令視窗，Linux `docs/run.sh` 一併啟動前後端並管理本次子程序。相對啟動檔定位專案；檢查 Node/npm／依賴／預設埠號，錯誤清楚顯示且不終止既有服務、不自動安裝、不改配置。保留舊記憶體資料切換限制與 RUN.md 說明。
+- **Scope:** 使用既有 npm scripts 與 Node/Bash/Windows cmd，不加套件。不啟動或重啟現有服務。
+- **Verification:** Bash／Node 語法與隔離 stub 路徑驗證；Windows 實機未驗證（此主機無 cmd.exe）。未安裝依賴、未啟動真服務、未推送／部署／發布。請確認啟動檔使用方式；先前文件提交 `75afc89`。
 
 
 
