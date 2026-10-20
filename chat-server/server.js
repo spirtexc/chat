@@ -159,8 +159,15 @@ for (const method of ['to', 'in']) {
             operator[action] = (...values) => { gate.defer(() => execute(...values)); return operator; };
         } return operator; };
 }
-process.once('SIGTERM', () => { storage.close(); process.exit(0); });
-process.once('SIGINT', () => { storage.close(); process.exit(0); });
+let stopping = false;
+async function shutdown() {
+    if (stopping) return; stopping = true;
+    server.close();
+    await gate.drain();
+    storage.close(); process.exit(0);
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
 
 function loadAdminCredentials() {
     if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
@@ -628,6 +635,8 @@ app.post('/api/admin/archives/run', async (req, res) => {
     const releaseWriter = gate.hold();
     try {
         const force = { weekly: req.body?.forceWeekly === true, monthly: req.body?.forceMonthly === true };
+        // A slow upload may have deferred periodic expiry; stage due files under this same gate.
+        expireCompletedFiles();
         const pending = archiveRunPromise;
         await runArchiveJobs(Date.now(), force);
         if (pending) await runArchiveJobs(Date.now(), force);
@@ -747,7 +756,8 @@ function deleteAccount(userId, reason = 'manual') {
 function restoreAccount(userId) {
     const entry = DB.archivedUsers[userId] || DB.pendingAccountArchives[userId];
     if (!entry) return { error: 'Archived account not found', status: 404 };
-    if (DB.users[entry.user.username]) return { error: 'Username is already in use', status: 409 };
+    const existing = DB.users[entry.user.username];
+    if (existing && (!existing.deletedAt || existing.userId !== userId)) return { error: 'Username is already in use', status: 409 };
     const user = { ...entry.user, lastActivityAt: Date.now() };
     delete user.deletedAt;
     if (DB.users[user.username]?.deletedAt) delete DB.users[user.username];

@@ -76,6 +76,7 @@ test('durable pending account archive retry survives process kill without restor
     const f=await fixture(t);const admin=await f.admin();const alice=await f.user(admin,'pending_alice');const archive=path.join(f.root,'archive/accounts',alice.userId+'.json');fs.mkdirSync(archive);
     assert.equal((await f.request('/api/account',alice,undefined,'DELETE')).response.status,200);await f.stop('SIGKILL');fs.rmdirSync(archive);await f.start();const nextAdmin=await f.admin();assert.equal((await f.request('/api/chats',alice)).response.status,401);
     for(let i=0;i<40&&!fs.existsSync(archive);i++)await delay(25);assert(fs.existsSync(archive));const accounts=(await f.request('/api/admin/accounts',nextAdmin)).data.archived;assert(accounts.some(x=>x.userId===alice.userId));assert.equal((await f.login('pending_alice')).response.status,400);
+    const bob=await f.user(nextAdmin,'pending_bob');const blocked=path.join(f.root,'archive/accounts',bob.userId+'.json');fs.mkdirSync(blocked);assert.equal((await f.request('/api/account',bob,undefined,'DELETE')).response.status,200);assert.equal((await f.request('/api/admin/accounts/'+bob.userId+'/restore',nextAdmin,{})).response.status,200);assert.equal((await f.login('pending_bob')).data.userId,bob.userId);
 });
 
 test('aborting an in-flight upload rolls back only that request and does not poison later authenticated operations',async t=>{

@@ -4,6 +4,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 class DurabilityGate {
     constructor(storage, state) { this.storage = storage; this.state = state; this.context = new AsyncLocalStorage(); this.busy = false; this.waiters = []; this.failed = false; }
     acquire() {
+        if (this.closing) return Promise.reject(new Error('Server shutting down'));
         if (this.failed) return Promise.reject(new Error('Storage unavailable; operator recovery required'));
         if (!this.busy) { this.busy = true; return Promise.resolve(); }
         if (this.waiters.length >= 100) return Promise.reject(new Error('Server busy; retry later'));
@@ -12,7 +13,13 @@ class DurabilityGate {
     release() {
         const next = this.waiters.shift();
         if (next) { clearTimeout(next.timer); if (this.failed) { next.reject(new Error('Storage unavailable')); this.release(); } else next.resolve(); }
-        else this.busy = false;
+        else { this.busy = false; this.onIdle?.(); }
+    }
+    drain() {
+        this.closing = true;
+        for (const waiting of this.waiters.splice(0)) { clearTimeout(waiting.timer); waiting.reject(new Error('Server shutting down')); }
+        if (!this.busy) return Promise.resolve();
+        return new Promise(resolve => { this.onIdle = resolve; });
     }
     begin() {
         const ctx = { before: structuredClone(this.state), baseline: this.storage.baseline, effects: [], active: true, pending: 0 };

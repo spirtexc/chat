@@ -130,3 +130,10 @@ test('read-only SQL storage rejects writes and restores cache; verified snapshot
     storage.updateSettings({revision:1,backupRetentionCount:1},'test-admin');const first=backup(storage,state,Date.now());const second=backup(storage,state,Date.now()+1);assert.notEqual(first.name,second.name);
     const snapshots=fs.readdirSync(path.join(storage.root,'backups/chosen')).filter(name=>name.startsWith('snapshot-'));assert.deepEqual(snapshots,[second.name]);verify(path.join(storage.root,'backups/chosen',second.name));
 });
+
+test('graceful shutdown rejects queued/new writers and waits for active work before releasing ownership',async t=>{
+    const {gate}=fixture(t);let release;const barrier=new Promise(resolve=>{release=resolve;});let finished=false;
+    const active=gate.run(async()=>{await barrier;finished=true;});await new Promise(resolve=>setImmediate(resolve));
+    const queued=gate.run(()=>assert.fail('queued shutdown writer ran'));const rejected=assert.rejects(queued,/shutting down/);
+    const drained=gate.drain();await assert.rejects(gate.run(()=>{}),/shutting down/);assert.equal(finished,false);release();await Promise.all([active,drained,rejected]);assert.equal(finished,true);assert.equal(gate.busy,false);
+});
