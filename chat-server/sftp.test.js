@@ -92,7 +92,8 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
         await sleep(700);const restored=await eventually(()=>connect('alice'));assert.equal((await op(restored.ftp,'readdir','.')).length,0);
         // A wedged control plane is killed by the independent supervisor watchdog.
         if (process.platform === 'linux') {
-            const childPid=Number(fs.readFileSync(`/proc/${supervisor.pid}/task/${supervisor.pid}/children`,'utf8').trim().split(' ')[0]);assert(childPid>0);
+            const guardianPid=Number(fs.readFileSync(`/proc/${supervisor.pid}/task/${supervisor.pid}/children`,'utf8').trim().split(' ')[0]);assert(guardianPid>0);
+            const childPid=Number(fs.readFileSync(`/proc/${guardianPid}/task/${guardianPid}/children`,'utf8').trim().split(' ')[0]);assert(childPid>0);
             process.kill(childPid,'SIGSTOP');
             await eventually(async()=>{const row=(await call('/api/admin/users',null,admin)).data;assert.equal(row.sftp.available,false);assert(row.sftp.error);},5000);
             await assert.rejects(op(bobPinned.ftp,'stat','bob-private'));
@@ -110,13 +111,17 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
         fs.rmSync(path.join(root,'.supervisor-lock'),{recursive:true});supervisor=run('../scripts/sftp-supervisor.js',__dirname);
         await eventually(async()=>assert((await call('/api/admin/users',null,admin)).data.sftp.available));
         const bobAfterParentDeath=await eventually(()=>connect('bob'));assert.equal((await op(bobAfterParentDeath.ftp,'stat','bob-private')).size,10);
-        // Backend outage kills all established access, not only new authentication.
+        // Independent guardian expires even while Node is suspended and backend is gone.
+        supervisor.kill('SIGSTOP');
         await stop(server);server=null;
+        await sleep(3500);
+        await assert.rejects(op(bobAfterParentDeath.ftp,'stat','bob-private'));
+        supervisor.kill('SIGCONT');
         await eventually(async()=>{await assert.rejects(op(bobAfterParentDeath.ftp,'stat','bob-private'));});
         await assert.rejects(connect('bob'));
         assert(fs.existsSync(path.join(root,'spaces.json')));
     }catch(error){error.message+=`\n${logs.slice(-5000)}\nService log: ${path.join(root,'service/service.log')}`;throw error;}
-    finally{for(const client of clients)client.destroy();await stop(supervisor);await stop(server);if(!process.env.SFTP_KEEP_TEST_ROOT)fs.rmSync(base,{recursive:true,force:true});}
+    finally{for(const client of clients)client.destroy();supervisor?.kill('SIGCONT');await stop(supervisor);await stop(server);if(!process.env.SFTP_KEEP_TEST_ROOT)fs.rmSync(base,{recursive:true,force:true});}
 });
 test('website ZIP backup/restore excludes actual personal bytes and preserves account metadata',t=>{
     const {Storage}=require('./storage'),{backup,restore}=require('./maintenance'),AdmZip=require('adm-zip');

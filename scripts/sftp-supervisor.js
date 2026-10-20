@@ -104,16 +104,18 @@ async function main() {
             }
         }
     };
+    const renewLease = () => { if(child?.stdin?.writable) child.stdin.write(`${process.hrtime.bigint()/1_000_000n+2500n}\n`); };
     const watchdog=setInterval(()=>{if(lastHealthy && Date.now()-lastHealthy>2500 && child){fault='SFTP stopped: authoritative control lease expired';void kill();}},100);watchdog.unref();
     const cleanup = async () => {if(stopped)return;stopped=true;clearInterval(watchdog);await kill();fs.unlinkSync(path.join(lock,'pid'));fs.rmdirSync(lock);};
     process.once('SIGTERM',()=>cleanup().then(()=>process.exit())); process.once('SIGINT',()=>cleanup().then(()=>process.exit()));
     try {
         const initial = await report({serviceUp:false,revoked:registry.revoked()}); registry.observe(initial.users); await purgeDue();
         const log = fs.openSync(path.join(serviceRoot,'service.log'),'a',0o600);
-        child=spawn('/usr/bin/python3',['-I',path.join(__dirname,'sftp-child.py'),String(process.pid),executable,'serve','--config-dir',serviceRoot,'--log-file-path','','--log-level','info'],{cwd:serviceRoot,env:{PATH:process.env.PATH,SFTPGO_DEFAULT_ADMIN_USERNAME:admin,SFTPGO_DEFAULT_ADMIN_PASSWORD:password},stdio:['ignore',log,log]}); fs.closeSync(log);
+        child=spawn('/usr/bin/python3',['-I',path.join(__dirname,'sftp-child.py'),String(process.pid),executable,'serve','--config-dir',serviceRoot,'--log-file-path','','--log-level','info'],{cwd:serviceRoot,env:{PATH:process.env.PATH,SFTPGO_DEFAULT_ADMIN_USERNAME:admin,SFTPGO_DEFAULT_ADMIN_PASSWORD:password},stdio:['pipe',log,log]}); fs.closeSync(log);
+        child.stdin.on('error',()=>{fault='SFTP lease guardian unavailable';});
         child.on('error',()=>{fault='SFTPGo failed to start';child=null;});
         for(let attempts=0;attempts<50;attempts++){try{await api('/connections');break;}catch{if(attempts===49)throw new Error('SFTPGo startup failed');await delay(100);}}
-        lastHealthy=Date.now();
+        lastHealthy=Date.now(); renewLease();
         while(!stopped){
             try {
                 if(fault || !child || child.exitCode !== null || child.signalCode !== null) throw new Error(fault || 'SFTPGo stopped');
@@ -125,7 +127,6 @@ async function main() {
                 const managed=Object.keys(registry.entries).filter(id=>!registry.entries[id].revoked);
                 const result=await report({connections,usage,revoked:registry.revoked(),managed,serviceUp:true,error:null});
                 registry.observe(result.users); await purgeDue(serviceUsers);
-                lastHealthy=Date.now();
                 for(const user of result.users){
                     const existing=serviceUsers.find(item=>item.username===user.username);
                     if(existing && existing.home_dir!==registry.home(user.space)) {
@@ -134,6 +135,7 @@ async function main() {
                         await api(`/users/${encodeURIComponent(user.username)}?disconnect=1`,{method:'PUT',body:JSON.stringify({...existing,status:1,quota_size:user.quotaBytes})});
                     }
                 }
+                lastHealthy=Date.now(); renewLease();
             }catch{
                 fault=Object.values(registry.entries).some(entry=>entry.purgeError) ? 'SFTP stopped: personal-file purge failed; access revoked; retry pending' : 'SFTP stopped: backend/control/expiry enforcement unavailable; operator restart required';await kill();
                 console.error(fault);
