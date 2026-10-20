@@ -4,7 +4,7 @@ Snapshot: 2026-10-20. Local source only; no live restart, data migration, deleti
 
 ## Astra high-finding remediation (2026-10-20)
 
-Independent Astra review of `bf92974` failed two high findings; acceptance is **pending re-review**, not inferred from implementation checks. Report/probes: `/tmp/chat-storage-security-review/REPORT.md`.
+Fix commit: `48421b0`. Independent Astra review of `bf92974` failed two high findings; acceptance is **pending re-review**, not inferred from implementation checks. Report/probes: `/tmp/chat-storage-security-review/REPORT.md`.
 
 - Shared save/COMMIT failures now poison admission before rollback for HTTP, socket and lifecycle `gate.run` callers. Queued/new run and exclusive maintenance writers are rejected. Operation/validation exceptions still roll back without poisoning; rollback failure also closes admission. The original gate is never reset automatically.
 - Backup/restore now fsync the complete staged tree bottom-up **after** SQLite validation/mutation closes, including nested upload/archive directories, and fsync destination ancestors through `/` before rename and again after rename. Backup pruning happens only after durable publication. Any sync failure throws; a post-rename failure may leave a visible target but no success is returned and the previous backup/source recovery point remains preserved.
@@ -15,13 +15,14 @@ Executed remediation evidence (all disposable data roots, synthetic credentials)
 | Check | Actual result |
 | --- | --- |
 | Full serial backend `node --test --test-concurrency=1 chat-server/*.test.js` | **45 actual passes**, zero non-TODO failures, **2 existing executing failing authorization TODOs**, 47 total, 41.84s |
+| Exact `48421b0` backend + tracked health script, extracted into `/tmp` | **42/42 pass**, zero failures/TODOs, 29.59s; installed dependencies reused |
 | Final focused `node --test --test-concurrency=1 chat-server/storage.test.js chat-server/persistence.test.js` | **24/24 pass**, zero failures/TODOs |
 | Original Astra fsync probe rerun | Pass execution; logs now include staging `uploads/` plus destination ancestors for backup and restore |
 | Adapted Astra COMMIT probe (second write must reject) | `gate.failed=true; subsequent write persisted=false` |
 | `node --check` on both changed modules and tests | Pass |
 | Scoped `git diff --check` | Pass |
 
-Evidence: `/tmp/chat-storage-fix-verification/{full.tap,focused.tap,focused-final.tap,fsync-probe.log,commit-probe.js,commit-probe.log}`. `focused.tap` is the earlier 23/23 run before the seventh restore-publication test; use `focused-final.tap` for final focused coverage. No physical power-loss, disk-full, device/off-host recovery or browser acceptance is claimed. No live data/restart/cutover/migration/push/deployment; unrelated baseline dirty work is excluded from the fix commits. Parent owns returning these fixes to the same Astra reviewer.
+Evidence: `/tmp/chat-storage-fix-verification/{full.tap,focused.tap,focused-final.tap,fsync-probe.log,commit-probe.js,commit-probe.log,committed.tap,committed-final.tap}`. The first exact-source extraction omitted tracked `scripts/check-health.cjs`, producing one operations-test failure in `committed.tap`; the corrected extraction includes tracked `chat-server/` and `scripts/` from `48421b0` and reuses installed dependency binaries (not a new clean dependency install). No failed check is counted as passed. `focused.tap` is the earlier 23/23 run before the seventh restore-publication test; use `focused-final.tap` for final focused coverage. No physical power-loss, disk-full, device/off-host recovery or browser acceptance is claimed. No live data/restart/cutover/migration/push/deployment; unrelated baseline dirty work is excluded from the fix commits. Parent owns returning these fixes to the same Astra reviewer.
 
 ## Earlier implementation checks
 

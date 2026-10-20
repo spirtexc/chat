@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Close HTTP/socket/background admission consistently after save/COMMIT failure, and durably publish backups/restores by syncing nested directory trees and destination ancestors before success or old-backup pruning. Targeted durability checks 24/24; full backend 45 actual passes with two existing failing authorization TODOs. Astra re-review remains pending; no live service action. Commit: `48421b0`.
+
 - Drain active async storage writers before shutdown releases database ownership; stage deferred file expiry during manual archive runs and allow safe Admin restoration from durable pending snapshots. Affected lifecycle/storage checks: 23/23 pass; no live service action. Commit: `bf92974`.
 
 - Persist accounts/invitations separately from chat/file metadata in project-contained dual SQLite; commit before responses/events; retain logout-on-restart. Add Admin Storage & maintenance policy/audit, honest setup/outcomes, quiescent verified complete backups/new-root restore, calendar-month cleanup and backend-confirmed missing attachments. Isolated crash/rollback/restore/permission checks pass; two existing authorization TODOs remain, full lint remains failing in unrelated files, and independent review/UI acceptance and live cutover are pending. No live restart, migration, push or deployment. Commit: `f786412`.
