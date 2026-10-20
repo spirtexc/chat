@@ -73,3 +73,11 @@ The ordinary client verifies saved sessions against existing `GET /api/chats` be
 - File download returns 410 for committed missing bytes as well as expiry. Only backend ENOENT after authorization can persist `missing`; history includes `fileMissing` and unavailable text. Temporary disk errors return 503, never a global missing flag.
 
 Durable mutation responses and success socket events follow a cross-database commit; failed commits return 503/no success event. A network failure can still occur after commit. [Storage design](STORAGE_DESIGN.md) documents setup, conservative failure behavior and operator restore.
+
+## Optional per-user SFTP / administrator user policies
+
+`GET /api/admin/users` requires existing administrator authentication and returns `{sftp:{enabled,available,lastReportAt,error},users:[{userId,username,createdAt,lastActivityAt,expiresAt,expired,neverExpires,quotaBytes,usedBytes}]}`. `expiresAt:null` means Never expires; `usedBytes:null` means not currently measured, not zero. No passwords, homes, website tokens or service credentials are returned.
+
+`POST /api/admin/users/:userId/policy` accepts `{neverExpires:boolean,quotaBytes:integer}` (1–1,000,000,000,000,000 bytes). It requires an active account/admin, persists actor/time on that user, and returns success plus application timing. 400 rejects malformed policy, 404 rejects absent/expired accounts, 401 denies ordinary/anonymous users. It does not refresh user activity. Removing Never expires can immediately make an old inactivity deadline due.
+
+Loopback-only `POST /internal/sftp/auth` and `/internal/sftp/tick` use a dedicated 64-hex secret as Bearer authorization, never website/admin tokens. The external-auth route accepts SFTPGo's official HTTP credential payload, validates website credentials inside the durable gate, and returns its isolated user descriptor only while the supervisor lease is healthy; failure returns 403/503. Tick reports trusted connection activity/usage and irrevocable revoked-space IDs, receives current authoritative user deadlines/quotas/generations, and publishes service health only after commit. It does not accept user-supplied activity or impersonation over website APIs. Both are no-store, bounded and rate-limited; wrong-secret/non-loopback calls are denied. [Operational boundaries and exact failure/deletion semantics](SFTP.md).

@@ -58,7 +58,14 @@ function createRateLimiter({ windowMs, limit, onLimit }) {
 }
 
 app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300 }));
-app.use(express.json({ limit: '32kb' }));
+const ordinaryJSON = express.json({limit:'32kb'}), controlJSON = express.json({limit:'1mb'});
+app.use((req,res,next) => {
+    if (req.path === '/internal/sftp/tick') {
+        if (!sftpConfig || !sftp.authorized(req,sftpConfig.secret)) return res.status(403).json({error:'Forbidden'});
+        return controlJSON(req,res,next);
+    }
+    return ordinaryJSON(req,res,next);
+});
 
 // Liveness only: not a durability, archive, ingress or capacity guarantee.
 app.get('/healthz', (req, res) => {
@@ -138,6 +145,10 @@ const DM_FAILURE_TEXT = '訊息未發送：用戶未接受好友請求';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const { Storage, syncFile, calendarCutoff, safePath } = require('./storage');
 const { DurabilityGate } = require('./durability-gate');
+const sftp = require('./sftp');
+const sftpConfig = sftp.readConfig(process.env, DATA_DIR);
+const sftpAuthFailures = new Map();
+const sftpHealth = { at: 0, serviceUp: false, error: null, usage: {}, revoked: new Set(), managed: new Set() };
 const storage = new Storage(DATA_DIR);
 storage.load(DB);
 require('./reconciliation').quarantineOrphans(storage, DB);
@@ -192,7 +203,7 @@ function requireAuth(req, res, next) {
         delete DB.sessions[token];
         return res.status(401).json({ error: 'Authentication required' });
     }
-    if (Date.now() - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+    if (sftp.expired(user, ACCOUNT_INACTIVITY_MS)) {
         deleteAccount(user.userId, 'inactive');
         return res.status(401).json({ error: 'Account deactivated due to inactivity' });
     }
@@ -209,7 +220,7 @@ function findUserById(userId) {
 function findActiveUserById(userId, now = Date.now()) {
     const user = findUserById(userId);
     if (!user) return null;
-    if (now - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+    if (sftp.expired(user, ACCOUNT_INACTIVITY_MS, now)) {
         try { deleteAccount(userId, 'inactive'); } catch { console.error('[ACCOUNT] Expired account archive failed'); }
         return null;
     }
@@ -218,7 +229,7 @@ function findActiveUserById(userId, now = Date.now()) {
 
 function purgeInactiveUsers(now = Date.now()) {
     for (const user of Object.values(DB.users)) {
-        if (user.deletedAt || now - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+        if (user.deletedAt || sftp.expired(user, ACCOUNT_INACTIVITY_MS, now)) {
             try { deleteAccount(user.userId, 'inactive'); } catch { console.error('[ACCOUNT] Inactive account archive failed; will retry'); }
         }
     }
@@ -476,12 +487,64 @@ const background = work => { if (gate.busy) return; return gate.run(work).catch(
 const uploadCleanupTimer = setInterval(() => background(cleanupStaleUploads), UPLOAD_CLEANUP_INTERVAL_MS);
 uploadCleanupTimer.unref?.();
 background(() => runLifecycle());
-const lifecycleTimer = setInterval(() => background(() => runLifecycle()), LIFECYCLE_INTERVAL_MS);
+let lifecyclePending = false;
+const lifecycleTimer = setInterval(() => {
+    if (lifecyclePending) return;
+    lifecyclePending = true;
+    gate.run(() => runLifecycle()).catch(() => console.error('[ACCOUNT] Lifecycle unavailable; will retry')).finally(() => { lifecyclePending = false; });
+}, LIFECYCLE_INTERVAL_MS);
 lifecycleTimer.unref?.();
 
 const maintenance = require('./maintenance');
 const maintenanceTimer = setInterval(() => gate.exclusive(() => maintenance.runDue(storage, DB)).catch(() => console.error('[STORAGE] Maintenance unavailable')), 60_000);
 maintenanceTimer.unref?.();
+
+// SFTP control is loopback-only with a dedicated secret, never a website bearer token.
+// Run under the same durable writer gate but use a separate route to avoid user-auth refresh.
+app.post('/internal/sftp/:action', createRateLimiter({windowMs:60_000,limit:600}), async (req,res) => {
+    if (!sftpConfig || !sftp.authorized(req,sftpConfig.secret)) return res.status(403).json({error:'Forbidden'});
+    try {
+        const result = await gate.run(() => {
+            const now = Date.now();
+            if (req.params.action === 'tick') {
+                const {connections = [], usage = {}, revoked = [], managed = [], serviceUp = false, error = null} = req.body || {};
+                if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
+                sftpHealth.revoked = new Set(revoked);
+                for (const user of Object.values(DB.users)) {
+                    // Never let an activity observed after expiry rescue a dead account.
+                    if (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)) continue;
+                    for (const connection of connections) {
+                        if (connection.username === user.username && Number.isSafeInteger(connection.last_activity) && connection.last_activity <= now && connection.last_activity > (user.lastActivityAt || 0)) user.lastActivityAt = connection.last_activity;
+                    }
+                    if (sftpHealth.revoked.has(sftp.space(user))) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
+                }
+                purgeInactiveUsers(now);
+                // Lease publication only after this transaction commits.
+                gate.defer(() => { Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed)}); });
+                return {users:Object.values(DB.users).filter(user => !sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)).map(user => ({userId:user.userId,space:sftp.space(user),username:user.username,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA}))};
+            }
+            if (req.params.action !== 'auth') return null;
+            if (!sftpHealth.serviceUp || now - sftpHealth.at > 2500 || sftpHealth.error) return null;
+            const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = req.body || {};
+            if (typeof username !== 'string' || username.length > 32 || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
+            const user = DB.users[username];
+            if (!user || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(sftp.space(user)) || !sftpHealth.managed.has(sftp.space(user))) return null;
+            const key = `${String(ip || '').slice(0,64)}:${username}`;
+            let bucket = sftpAuthFailures.get(key);
+            if (bucket && bucket.until > now && bucket.count >= 10) return null;
+            if (!bucket || bucket.until <= now) bucket = {count:0,until:now+15*60_000};
+            bucket.count += 1; sftpAuthFailures.set(key,bucket);
+            for (const [name,item] of sftpAuthFailures) if (item.until <= now) sftpAuthFailures.delete(name);
+            if (sftpAuthFailures.size > 4096) return null;
+            if (!passwordMatches(user.passwordHash,password)) return null;
+            sftpAuthFailures.delete(key);
+            user.lastActivityAt = now;
+            return sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS);
+        });
+        if (!result) return res.status(403).json({error:'SFTP authentication unavailable or denied'});
+        res.set('Cache-Control','no-store').json(result);
+    } catch { res.status(503).json({error:'SFTP control unavailable'}); }
+});
 
 // --- API Endpoints ---
 
@@ -505,7 +568,7 @@ app.post('/api/login', createRateLimiter({
 
         const now = Date.now();
         let user = DB.users[username];
-        if (user && (user.deletedAt || now - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS)) {
+        if (user && (user.deletedAt || sftp.expired(user, ACCOUNT_INACTIVITY_MS, now))) {
             deleteAccount(user.userId, 'inactive');
             user = undefined;
         }
@@ -611,6 +674,19 @@ app.get('/api/admin/invites/:id/code', (req, res) => {
     const entry = Object.entries(DB.inviteHistory).find(([, invite]) => invite.id === req.params.id);
     if (!entry) return res.status(404).json({ error: 'Invitation not found' });
     res.json({ code: entry[0] });
+});
+
+app.get('/api/admin/users', (req,res) => {
+    const healthy = !!sftpConfig && sftpHealth.serviceUp && Date.now() - sftpHealth.at <= 2500 && !sftpHealth.error;
+    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:healthy && Number.isSafeInteger(sftpHealth.usage[user.username]) ? sftpHealth.usage[user.username] : null}))});
+});
+app.post('/api/admin/users/:userId/policy', (req,res) => {
+    const user = findActiveUserById(req.params.userId);
+    if (!user) return res.status(404).json({error:'Active account not found'});
+    let policy;
+    try { policy = sftp.validatePolicy(req.body); } catch (error) { return res.status(400).json({error:error.message}); }
+    Object.assign(user,policy,{sftpPolicyChangedAt:Date.now(),sftpPolicyChangedBy:req.adminUser});
+    res.json({success:true,application:'SFTP changes apply on the next healthy supervisor sweep; connected sessions are disconnected for quota/policy changes.'});
 });
 
 app.get('/api/admin/accounts', (req, res) => {
@@ -758,7 +834,7 @@ function restoreAccount(userId) {
     if (!entry) return { error: 'Archived account not found', status: 404 };
     const existing = DB.users[entry.user.username];
     if (existing && (!existing.deletedAt || existing.userId !== userId)) return { error: 'Username is already in use', status: 409 };
-    const user = { ...entry.user, lastActivityAt: Date.now() };
+    const user = { ...entry.user, lastActivityAt: Date.now(), sftpSpaceId: crypto.randomBytes(16).toString('hex') };
     delete user.deletedAt;
     if (DB.users[user.username]?.deletedAt) delete DB.users[user.username];
     DB.users[user.username] = user;
@@ -1217,7 +1293,7 @@ io.use((socket, next) => {
     const session = token && DB.sessions[token];
     if (!session || session.expiresAt <= Date.now()) return next(new Error('Authentication required'));
     const user = findUserById(session.userId);
-    if (!user || Date.now() - (user.lastActivityAt || user.lastLogin || user.registerDate) >= ACCOUNT_INACTIVITY_MS) {
+    if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) {
         if (user) { try { deleteAccount(user.userId, 'inactive'); } catch {} }
         return next(new Error('Authentication required'));
     }
@@ -1246,7 +1322,7 @@ io.on('connection', (socket) => {
             ack({ ok: false, error: 'Session expired' });
             return;
         }
-        const sender = findUserById(socket.userId);
+        const sender = findActiveUserById(socket.userId);
         if (!sender) { socket.disconnect(true); ack({ ok: false, error: 'Account deactivated' }); return; }
         sender.lastActivityAt = Date.now();
         purgeInactiveUsers();

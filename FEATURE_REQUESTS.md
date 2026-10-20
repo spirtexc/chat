@@ -4,6 +4,19 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Per-user SFTP using chat website accounts
+
+- **Status:** Needs your verification (local source/checks; independent review and activation pending).
+- **Confirmed behavior:** Real SFTP using chat username/password; automatic private ID-based homes, no SSH shell. Default 5 GB (5,000,000,000 bytes), administrator can adjust each account and view actual used bytes, creation time and effective inactivity expiry. Admin can mark individual accounts **Never expires** (not a login lock). Successful website and SFTP login/activity extend the same inactivity deadline.
+- **Expiry / backup:** Expired accounts lose access and personal files are purged without retention. Personal bytes never enter website backup/restore. Restoring website accounts/snapshots must not resurrect deleted personal bytes.
+- **Acceptance criteria:** Maintained SFTPGo integration with authoritative website credential checks; password auth only, isolated homes, no symlink creation, FTP/WebDAV/shell disabled; positive per-user quotas and truthful unavailable/stale usage; administrator authorization and validation for changes; effective deadline enforced for existing connections, no revival by post-deadline activity; fail closed on backend/control outage, surface purge errors and bounded scheduling latency honestly. Persistent personal-space revocation outside website snapshots prevents rollback resurrecting spaces. Isolated protocol/auth/traversal/quota/expiry/pinned/failure/backup checks plus frontend build/lint.
+- **Scope / operational semantics:** Local source and disposable loopback verification only; no permanent install, existing listener/account/data mutation, restart, push/release or public exposure. Explicit supervisor owns SFTPGo and kills it on heartbeat/control failure. Default listener loopback; optional explicit Tailnet IP only. Physical purge happens on first supervisor deadline sweep (target <= 1 second while healthy); permission/disk errors remain visible and retry without re-enabling access. Busy website storage fails SFTP closed instead of silently skipping expiry enforcement.
+- **Preflight:** Official SFTPGo external-auth hook and REST connection/user APIs; Community v2.7.6, AGPL-3.0-only. External auth alone cannot disconnect existing sessions, so a managed supervisor/control lease is required. No custom SFTP protocol or paid service.
+
+- **Verification:** Real SFTPGo 2.7.6 ARM64 protocol + registry/backup tests 5/5 pass; serial backend 55 actual passes plus two executing failing authorization TODOs; frontend build/scoped lint and synthetic Chromium quota/pin/usage/unavailable/mobile checks pass. Linux kernel parent-death containment verified by actual supervisor SIGKILL. [Evidence and limitations](docs/SFTP_VERIFICATION.md). No live installation/restart, public listener, push or release.
+- **Implementation:** Local commit pending final source snapshot check; operator must select dedicated unprivileged identity/restart setup and review the documented expiry-outage behavior.
+
+
 ### Backup location preview and configurable archive filename
 
 - **Status:** Needs your verification (local implementation; independent review and isolated browser acceptance complete; owner verification/live activation pending).

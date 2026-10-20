@@ -44,3 +44,7 @@ You can ask an agent for a feature in plain language—no need to choose files o
 ## Documentation and contribution rules
 
 The repository's [AGENTS.md](AGENTS.md) defines the feature-request workflow and documentation standard. Keep new and changed documentation consistent with it: distinguish intended behavior from code-verified behavior, update affected guides with code changes, link new docs from the guide, and report only checks actually performed.
+
+### Optional per-user SFTP
+
+Local integration and Admin user capacity/expiry controls are implemented but not activated. See [SFTP setup, isolation, deletion and backup exclusions](docs/SFTP.md) and [verification evidence](docs/SFTP_VERIFICATION.md). Linux parent-death containment is included; live activation still requires reviewed service identity/restart setup; do not run standalone SFTPGo or assume a website restart enables SFTP.

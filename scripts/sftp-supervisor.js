@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+'use strict';
+// Explicit operator entry point. Never run SFTPGo independently of this fail-closed supervisor.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const {spawn} = require('node:child_process');
+const {assertNoSymlinks, syncFile} = require('../chat-server/storage');
+const SPACE = /^user_[0-9]+_[a-f0-9]{16}_[a-f0-9]{32}$/;
+const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+function atomic(file,value) {
+    const temp = `${file}.tmp`; fs.writeFileSync(temp,JSON.stringify(value),{mode:0o600}); syncFile(temp); fs.renameSync(temp,file); syncFile(path.dirname(file));
+}
+class Registry {
+    constructor(root) {
+        this.root = root; assertNoSymlinks(root); fs.mkdirSync(path.join(root,'homes'),{recursive:true,mode:0o700});
+        this.file = path.join(root,'spaces.json'); assertNoSymlinks(this.file);
+        // Corrupt ledger is fatal. Never silently reset revocation history.
+        this.entries = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file,'utf8')) : {};
+        if (!this.entries || Array.isArray(this.entries) || typeof this.entries !== 'object') throw new Error('Invalid personal-space registry');
+        for (const key of Object.keys(this.entries)) if (!SPACE.test(key)) throw new Error('Invalid personal-space ID');
+        for (const entry of fs.readdirSync(path.join(root,'homes'))) if (!this.entries[entry]) throw new Error('Unregistered personal space; preserve bytes and recover registry');
+    }
+    save() { atomic(this.file,this.entries); }
+    home(id) { if (!SPACE.test(id)) throw new Error('Invalid personal-space ID'); return path.join(this.root,'homes',id); }
+    observe(users) {
+        const active = new Set(users.map(user => user.space));
+        for (const [id,entry] of Object.entries(this.entries)) if (!active.has(id)) entry.revoked = true;
+        for (const user of users) {
+            this.home(user.space);
+            if (this.entries[user.space]?.revoked) continue;
+            this.entries[user.space] = {...user,revoked:false};
+        }
+        this.save();
+    }
+    due(now = Date.now(), authoritative = true) {
+        const result = [];
+        for (const [id,entry] of Object.entries(this.entries)) if (entry.revoked || (authoritative && entry.expiresAt !== null && entry.expiresAt <= now)) { entry.revoked = true; result.push(id); }
+        if (result.length) this.save();
+        return result;
+    }
+    purge(id) {
+        if (!this.entries[id]?.revoked) throw new Error('Cannot purge active space');
+        const home = this.home(id); assertNoSymlinks(path.dirname(home));
+        // rm does not traverse interior symlinks; users cannot create them via granted permissions.
+        if (fs.existsSync(home) && fs.lstatSync(home).isSymbolicLink()) throw new Error('Unsafe personal-space root');
+        fs.rmSync(home,{recursive:true,force:true}); syncFile(path.dirname(home));
+        this.entries[id].purgedAt = Date.now(); delete this.entries[id].purgeError; this.save();
+    }
+    revoked() { return Object.keys(this.entries).filter(id => this.entries[id].revoked); }
+}
+function configuration({backend,secret,bind,port,controlPort,root,admin,password}) {
+    if (!['127.0.0.1','::1'].includes(bind) && !/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(bind)) throw new Error('Bind only loopback or explicit Tailnet IPv4');
+    if (port === controlPort || (bind.includes('.') && bind.split('.').some(part=>Number(part)>255))) throw new Error('Invalid listener address/port overlap');
+    for (const value of [port,controlPort]) if (!Number.isInteger(value) || value < 1024 || value > 65535) throw new Error('Invalid port');
+    return {common:{idle_timeout:15,upload_mode:0},sftpd:{bindings:[{address:bind,port}],enabled_ssh_commands:[],keyboard_interactive_authentication:false,max_auth_tries:3},
+        ftpd:{bindings:[]},webdavd:{bindings:[]},telemetry:{bind_port:0},
+        httpd:{bindings:[{address:'127.0.0.1',port:controlPort,enable_web_admin:false,enable_web_client:false,enable_rest_api:true}]},
+        data_provider:{driver:'sqlite',name:path.join(root,'service','sftpgo.db'),create_default_admin:true,track_quota:1,external_auth_hook:`${backend}/internal/sftp/auth`,external_auth_scope:0},
+        http:{timeout:1,retry_max:0,headers:[{key:'Authorization',value:`Bearer ${secret}`,url:`${backend}/internal/sftp/auth`}]}};
+}
+async function main() {
+    if (process.platform !== 'linux' || process.getuid?.() === 0) throw new Error('SFTP supervisor requires Linux and an unprivileged OS identity');
+    const root = process.env.SFTP_ROOT, secret = process.env.SFTP_SHARED_SECRET, executable = process.env.SFTPGO_BINARY;
+    fs.accessSync('/usr/bin/python3',fs.constants.X_OK);
+    fs.accessSync(executable || '',fs.constants.X_OK);
+    const backend = process.env.SFTP_BACKEND_URL || 'http://127.0.0.1:3000';
+    const url = new URL(backend);
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/' || url.username || url.password || url.search || url.hash) throw new Error('Backend must be a loopback HTTP origin');
+    if (!root || !path.isAbsolute(root) || !/^[a-f0-9]{64}$/i.test(secret || '') || !executable || !path.isAbsolute(executable)) throw new Error('Set absolute SFTP_ROOT, SFTPGO_BINARY and 64-hex SFTP_SHARED_SECRET');
+    // Use identical root validation to backend; reject all project/data overlaps.
+    require('../chat-server/sftp').readConfig(process.env,process.env.CHAT_DATA_DIR || path.resolve(__dirname,'../data'));
+    const registry = new Registry(root), serviceRoot = path.join(root,'service'); assertNoSymlinks(serviceRoot); fs.mkdirSync(serviceRoot,{recursive:true,mode:0o700});
+    const lock = path.join(root,'.supervisor-lock');
+    // Crash leftovers require deliberate operator inspection, not automatic concurrent ownership.
+    fs.mkdirSync(lock,{mode:0o700}); fs.writeFileSync(path.join(lock,'pid'),String(process.pid),{mode:0o600});
+    let child = null, stopped = false, fault = null, apiToken = null, tokenAt = 0, lastHealthy = 0, killPromise = null;
+    const admin = 'chat-supervisor', passwordFile = path.join(serviceRoot,'admin.secret');
+    assertNoSymlinks(passwordFile);
+    const password = fs.existsSync(passwordFile) ? fs.readFileSync(passwordFile,'utf8') : crypto.randomBytes(32).toString('hex');
+    if (!fs.existsSync(passwordFile)) {fs.writeFileSync(passwordFile,password,{mode:0o600,flag:'wx'}); syncFile(passwordFile); syncFile(serviceRoot);}
+    const options = {backend:backend.replace(/\/$/,''),secret,bind:process.env.SFTP_BIND || '127.0.0.1',port:Number(process.env.SFTP_PORT || 2022),controlPort:Number(process.env.SFTP_CONTROL_PORT || 18080),root,admin,password};
+    const config = configuration(options); config.smtp={templates_path:path.join(path.dirname(executable),'templates')}; atomic(path.join(serviceRoot,'sftpgo.json'),config);
+    const kill = async () => { if (killPromise) return killPromise; const current = child; child = null; if (!current || current.exitCode !== null || current.signalCode !== null) return; killPromise = new Promise(resolve => {current.once('exit',resolve);current.kill('SIGKILL');});try{await killPromise;}finally{killPromise=null;} };
+    const request = async (address,init={}) => {const response = await fetch(address,{...init,signal:AbortSignal.timeout(900)}); if (!response.ok) throw new Error('Control request failed'); return response.status === 204 ? null : response.json();};
+    const api = async (endpoint,init={}) => {
+        if (!apiToken || Date.now()-tokenAt > 300_000) {const value = await request(`http://127.0.0.1:${options.controlPort}/api/v2/token`,{headers:{Authorization:`Basic ${Buffer.from(`${admin}:${password}`).toString('base64')}`}}); apiToken=value.access_token;tokenAt=Date.now();}
+        return request(`http://127.0.0.1:${options.controlPort}/api/v2${endpoint}`,{...init,headers:{Authorization:`Bearer ${apiToken}`,'Content-Type':'application/json'}});
+    };
+    const report = body => request(`${options.backend}/internal/sftp/tick`,{method:'POST',headers:{Authorization:`Bearer ${secret}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const purgeDue = async (serviceUsers=[], authoritative=true) => {
+        for (const id of registry.due(Date.now(),authoritative)) {
+            const entry = registry.entries[id];
+            if (entry.purgedAt && !fs.existsSync(registry.home(id))) continue;
+            if (child) {
+                const user = serviceUsers.find(user => user.username === entry.username && user.home_dir === registry.home(id));
+                for (const connection of await api('/connections')) if(connection.username===entry.username) await api(`/connections/${encodeURIComponent(connection.connection_id)}`,{method:'DELETE'});
+                if (user) {
+                    await api(`/users/${encodeURIComponent(user.username)}?disconnect=1`,{method:'PUT',body:JSON.stringify({...user,status:0})});
+                }
+            }
+            if (!entry.purgedAt || fs.existsSync(registry.home(id))) {
+                try {registry.purge(id);} catch {entry.purgeError='Personal-file purge failed; access remains revoked; check permissions/disk and retry';registry.save();throw new Error(entry.purgeError);}
+            }
+        }
+    };
+    const watchdog=setInterval(()=>{if(lastHealthy && Date.now()-lastHealthy>2500 && child){fault='SFTP stopped: authoritative control lease expired';void kill();}},100);watchdog.unref();
+    const cleanup = async () => {if(stopped)return;stopped=true;clearInterval(watchdog);await kill();fs.unlinkSync(path.join(lock,'pid'));fs.rmdirSync(lock);};
+    process.once('SIGTERM',()=>cleanup().then(()=>process.exit())); process.once('SIGINT',()=>cleanup().then(()=>process.exit()));
+    try {
+        const initial = await report({serviceUp:false,revoked:registry.revoked()}); registry.observe(initial.users); await purgeDue();
+        const log = fs.openSync(path.join(serviceRoot,'service.log'),'a',0o600);
+        child=spawn('/usr/bin/python3',['-I',path.join(__dirname,'sftp-child.py'),String(process.pid),executable,'serve','--config-dir',serviceRoot,'--log-file-path','','--log-level','info'],{cwd:serviceRoot,env:{PATH:process.env.PATH,SFTPGO_DEFAULT_ADMIN_USERNAME:admin,SFTPGO_DEFAULT_ADMIN_PASSWORD:password},stdio:['ignore',log,log]}); fs.closeSync(log);
+        child.on('error',()=>{fault='SFTPGo failed to start';child=null;});
+        for(let attempts=0;attempts<50;attempts++){try{await api('/connections');break;}catch{if(attempts===49)throw new Error('SFTPGo startup failed');await delay(100);}}
+        lastHealthy=Date.now();
+        while(!stopped){
+            try {
+                if(fault || !child || child.exitCode !== null || child.signalCode !== null) throw new Error(fault || 'SFTPGo stopped');
+                // Control failures kill the child before local expiry/purge proceeds.
+                const connections = await api('/connections');
+                const serviceUsers=[];
+                for(let offset=0;;offset+=500){const batch=await api(`/users?limit=500&offset=${offset}`);serviceUsers.push(...batch);if(batch.length<500)break;}
+                const usage=Object.fromEntries(serviceUsers.map(user=>[user.username,user.used_quota_size]));
+                const managed=Object.keys(registry.entries).filter(id=>!registry.entries[id].revoked);
+                const result=await report({connections,usage,revoked:registry.revoked(),managed,serviceUp:true,error:null});
+                registry.observe(result.users); await purgeDue(serviceUsers);
+                lastHealthy=Date.now();
+                for(const user of result.users){
+                    const existing=serviceUsers.find(item=>item.username===user.username);
+                    if(existing && existing.home_dir!==registry.home(user.space)) {
+                        await api(`/users/${encodeURIComponent(user.username)}`,{method:'DELETE'});
+                    } else if(existing && (existing.quota_size!==user.quotaBytes || existing.status!==1)) {
+                        await api(`/users/${encodeURIComponent(user.username)}?disconnect=1`,{method:'PUT',body:JSON.stringify({...existing,status:1,quota_size:user.quotaBytes})});
+                    }
+                }
+            }catch{
+                fault=Object.values(registry.entries).some(entry=>entry.purgeError) ? 'SFTP stopped: personal-file purge failed; access revoked; retry pending' : 'SFTP stopped: backend/control/expiry enforcement unavailable; operator restart required';await kill();
+                console.error(fault);
+            }
+            if(fault){
+                try{const result=await report({serviceUp:false,error:fault,revoked:registry.revoked()});registry.observe(result.users);await purgeDue();}catch{try{await purgeDue([],false);}catch{console.error('Personal-file purge failed; retry pending');}}
+            }
+            await delay(500);
+        }
+    }finally{await cleanup();}
+}
+if(require.main===module)main().catch(error=>{console.error('SFTP supervisor failed closed; inspect configuration/locks and personal-space ledger');if(process.env.SFTP_TEST_DEBUG==='1')console.error(error);process.exitCode=1;});
+module.exports={Registry,configuration,SPACE};

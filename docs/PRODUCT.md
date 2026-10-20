@@ -61,3 +61,7 @@ Saved user login data is not accepted as proof of server authentication. Before 
 ### Local backup-location and filename update
 
 Admin Storage & maintenance now has populated project-relative backup location, draft absolute-path preview, configurable limited numeric UTC datetime filename format and `.zip.bak` preview. New snapshots are genuine verified ZIP archives; existing directory snapshots and destinations remain usable. See [format, migration, limits and recovery contract](STORAGE_DESIGN.md). Local implementation only; no live restart or settings update for this change.
+
+## Optional personal SFTP (implemented locally, not activated)
+
+Every chat account can use its website credentials for its isolated SFTP space, default 5 decimal GB. Admin → Users & SFTP lists creation/shared activity/effective expiry, per-user capacity, measured logical usage and Never expires. Website and successful SFTP activity share inactivity expiry. Expiry revokes sessions and deletes personal files without retention; personal bytes are excluded from website backup/restore. Faults show unavailable usage and stop SFTP access; physical deletion can remain pending during authority/filesystem failures. [Behavior, setup and activation gate](SFTP.md). No live service or public listener was enabled.

@@ -122,6 +122,10 @@ function restoreDirectory(source,target) {
         const check = new Storage(stage,{backupDataRoot:target}); const state = Object.fromEntries(['uploads','sessions','adminSessions'].map(key => [key,Object.create(null)]));
         try {
             check.load(state);
+            // Personal SFTP bytes/ledger are deliberately outside this snapshot. Never
+            // remount an old generation after website rollback, including a deletion
+            // the supervisor could not observe while it was stopped.
+            for (const user of Object.values(state.users)) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
             // No authorized file row may resolve outside the new root. Missing/expired records remain explicit.
             for (const file of Object.values(state.files)) if (!file.expired && !file.missing && !fs.existsSync(file.path)) throw new Error('Snapshot misses a referenced live attachment');
             const policy = check.settings(); const cutoff = calendarCutoff(Date.now(),policy.messageRetentionMonths);
