@@ -12,3 +12,8 @@ data/
 *.sqlite-wal
 *.sqlite-shm
 .writer-lock/
+
+# Portable complete backup archives and unpublished recovery staging
+*.zip.bak
+.pending-*
+.restore-*/

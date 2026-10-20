@@ -12,13 +12,13 @@ const { backup, restore, verify, runDue } = require('./maintenance');
 
 function fixture(t) {
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'chat-storage-unit-'));
-    const storage=new Storage(path.join(root,'source'));
+    const storage=new Storage(path.join(root,'source'),{projectRoot:root});
     const state={uploads:{},sessions:{},adminSessions:{}}; storage.load(state);
     const gate=new DurabilityGate(storage,state);
     t.after(()=>{storage.close();fs.rmSync(root,{recursive:true,force:true});});
     return {root,storage,state,gate};
 }
-function configure(storage) { return storage.updateSettings({revision:storage.settings().revision,backupDestination:'chosen',backupRetentionCount:2},'test-admin'); }
+function configure(storage) { return storage.updateSettings({revision:storage.settings().revision,backupDestination:'./source/backups/chosen/',backupRetentionCount:2},'test-admin'); }
 function seed(state,storage) {
     const now=Date.now();
     state.users.alice={userId:'user_alice',username:'alice',passwordHash:'not-plaintext',lastActivityAt:now};
@@ -62,7 +62,7 @@ test('Admin policy validates types, paths, revision and atomic audit without pur
     const {storage,state}=fixture(t);seed(state,storage);assert.equal(storage.view().backupReady,false);assert.equal(storage.view().nextBackup,null);
     for (const value of [null,[],{revision:0,backupIntervalDays:'7'},{revision:0,messageRetentionMonths:0},{revision:0,backupRetentionCount:101},{revision:0,backupDestination:'/tmp/x'},{revision:0,backupDestination:'../x'},{revision:0,backupDestination:'a/../../uploads'},{revision:0,backupDestination:1},{revision:0,extra:true}]) assert.throws(()=>storage.updateSettings(value,'test-admin'));
     fs.mkdirSync(path.join(storage.root,'backups'));fs.symlinkSync(os.tmpdir(),path.join(storage.root,'backups','escape'));
-    assert.throws(()=>storage.updateSettings({revision:0,backupDestination:'escape'},'test-admin'),/Symlinks/);
+    assert.throws(()=>storage.updateSettings({revision:0,backupDestination:'./source/backups/escape/'},'test-admin'),/Symlinks/);
     fs.symlinkSync('/does-not-exist',path.join(storage.root,'backups','dangling')); assert.throws(()=>safePath(storage.root,'backups/dangling'),/Symlinks/);
     storage.db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'audit failed'); END");
     assert.throws(()=>configure(storage),/audit failed/);assert.equal(storage.settings().revision,0);
@@ -74,9 +74,9 @@ test('complete backup restores a different empty root; validates bytes, sessions
     const {root,storage,state}=fixture(t);seed(state,storage);configure(storage);state.sessions.secret={userId:'user_alice'};state.adminSessions.adminsecret={username:'test-admin'};
     const result=backup(storage,state);const source=path.join(storage.root,'backups/chosen',result.name);verify(source);
     const target=path.join(root,'recovered');assert.equal(restore(source,target).sessionsRestored,false);
-    const reopened=new Storage(target);try {const recovered={sessions:{},adminSessions:{}};reopened.load(recovered);assert.equal(recovered.messages[0].content,'retained');assert.deepEqual(recovered.sessions,{});assert.equal(reopened.settings().backupDestination,'chosen');assert.equal(fs.readFileSync(recovered.files.file_1.path,'utf8'),'retained bytes');}finally{reopened.close();}
+    const reopened=new Storage(target);try {const recovered={sessions:{},adminSessions:{}};reopened.load(recovered);assert.equal(recovered.messages[0].content,'retained');assert.deepEqual(recovered.sessions,{});assert.equal(reopened.settings().backupDestination,'./source/backups/chosen/');assert.equal(fs.readFileSync(recovered.files.file_1.path,'utf8'),'retained bytes');}finally{reopened.close();}
     assert.throws(()=>restore(source,target),/empty/);assert.throws(()=>new Storage(storage.root),/locked/);
-    const original=fs.readFileSync(path.join(source,'chat.sqlite'));fs.appendFileSync(path.join(source,'chat.sqlite'),'tamper');assert.throws(()=>restore(source,path.join(root,'refused')),/checksum/);assert.equal(fs.existsSync(path.join(root,'refused')),false);fs.writeFileSync(path.join(source,'chat.sqlite'),original);
+    const original=fs.readFileSync(source);const zip=new (require('adm-zip'))(source);zip.updateFile('chat.sqlite',Buffer.from('tamper'));zip.writeZip(source);assert.throws(()=>restore(source,path.join(root,'refused')),/checksum/);assert.equal(fs.existsSync(path.join(root,'refused')),false);fs.writeFileSync(source,original);
     fs.symlinkSync(source,path.join(root,'linked'));assert.throws(()=>restore(path.join(root,'linked'),path.join(root,'refused')),/Symlinks/);
     fs.symlinkSync(os.tmpdir(),path.join(root,'target-link'));assert.throws(()=>restore(source,path.join(root,'target-link','refused')),/Symlinks/);
 });
@@ -97,8 +97,8 @@ test('calendar-month cleanup is atomic, scheduled not immediate, and leaves atta
     storage.db.exec("CREATE TRIGGER chat.fail_delete BEFORE DELETE ON records BEGIN SELECT RAISE(ABORT,'cleanup failed'); END");
     await runDue(storage,state,now);assert.equal(state.messages.length,2);assert(storage.settings().status.cleanup.error);assert.equal(storage.settings().status.cleanup.lastSuccess,undefined);
     storage.db.exec('DROP TRIGGER chat.fail_delete');await runDue(storage,state,now+60001);assert.deepEqual(state.messages.map(x=>x.id),[]);assert(fs.existsSync(state.files.file_1.path));assert.equal(storage.settings().status.cleanup.deleted,2);
-    const previous=fs.readdirSync(path.join(storage.root,'backups/chosen')).filter(name=>name.startsWith('snapshot-'));assert(previous.length>0);
-    fs.writeFileSync(state.files.file_1.path,'bad bytes');assert.throws(()=>backup(storage,state),/checksum/);assert.deepEqual(fs.readdirSync(path.join(storage.root,'backups/chosen')).filter(name=>name.startsWith('snapshot-')),previous);
+    const previous=fs.readdirSync(path.join(storage.root,'backups/chosen')).filter(name=>name.endsWith('.zip.bak'));assert(previous.length>0);
+    fs.writeFileSync(state.files.file_1.path,'bad bytes');assert.throws(()=>backup(storage,state),/checksum/);assert.deepEqual(fs.readdirSync(path.join(storage.root,'backups/chosen')).filter(name=>name.endsWith('.zip.bak')),previous);
 });
 
 test('quiescence excludes concurrent writers and snapshot rejects open transaction',async t=>{
@@ -123,14 +123,14 @@ test('SIGKILL during an attached cross-domain transaction recovers both pre-tran
     const {spawn}=require('node:child_process');
     const program=`const {Storage}=require(${JSON.stringify(path.join(__dirname,'storage'))});const s=new Storage(${JSON.stringify(storage.root)});const state={};s.load(state);s.db.exec('BEGIN IMMEDIATE');delete state.users.alice;state.messages=[];s.save(state);process.kill(process.pid,'SIGKILL');`;
     const child=spawn(process.execPath,['-e',program],{stdio:'pipe'});assert.equal((await new Promise(resolve=>child.once('exit',(code,signal)=>resolve(signal)))),'SIGKILL');
-    const recovered=new Storage(path.join(root,'source'));try{const state={};recovered.load(state);assert(state.users.alice);assert.equal(state.messages.length,1);}finally{recovered.close();}
+    const recovered=new Storage(path.join(root,'source'),{projectRoot:root});try{const state={};recovered.load(state);assert(state.users.alice);assert.equal(state.messages.length,1);}finally{recovered.close();}
 });
 
 test('read-only SQL storage rejects writes and restores cache; verified snapshot retention never deletes last good backup',async t=>{
     const {storage,state,gate}=fixture(t);seed(state,storage);configure(storage);
     storage.db.pragma('query_only = ON');await assert.rejects(gate.run(()=>{state.users.alice.username='not committed';}));assert.equal(state.users.alice.username,'alice');storage.db.pragma('query_only = OFF');
-    storage.updateSettings({revision:1,backupRetentionCount:1},'test-admin');const first=backup(storage,state,Date.now());const second=backup(storage,state,Date.now()+1);assert.notEqual(first.name,second.name);
-    const snapshots=fs.readdirSync(path.join(storage.root,'backups/chosen')).filter(name=>name.startsWith('snapshot-'));assert.deepEqual(snapshots,[second.name]);verify(path.join(storage.root,'backups/chosen',second.name));
+    storage.updateSettings({revision:1,backupRetentionCount:1},'test-admin');const first=backup(storage,state,Date.now());const second=backup(storage,state,Date.now()+2000);assert.notEqual(first.name,second.name);
+    const snapshots=fs.readdirSync(path.join(storage.root,'backups/chosen')).filter(name=>name.endsWith('.zip.bak'));assert.deepEqual(snapshots,[second.name]);verify(path.join(storage.root,'backups/chosen',second.name));
 });
 
 test('graceful shutdown rejects queued/new writers and waits for active work before releasing ownership',async t=>{
@@ -167,9 +167,10 @@ test('ordinary operation validation errors roll back without poisoning admission
 });
 
 function observeSyncs(t) {
-    const events=[];const fsync=fs.fsyncSync,rename=fs.renameSync,remove=fs.rmSync;
+    const events=[];const fsync=fs.fsyncSync,rename=fs.renameSync,link=fs.linkSync,remove=fs.rmSync;
     t.mock.method(fs,'fsyncSync',fd=>{events.push({kind:'sync',path:fs.readlinkSync(`/proc/self/fd/${fd}`)});return fsync(fd);});
     t.mock.method(fs,'renameSync',(from,to)=>{events.push({kind:'rename',from,path:to});return rename(from,to);});
+    t.mock.method(fs,'linkSync',(from,to)=>{events.push({kind:'rename',from,path:to});return link(from,to);});
     t.mock.method(fs,'rmSync',(root,options)=>{events.push({kind:'remove',path:root});return remove(root,options);});
     return events;
 }
@@ -192,12 +193,12 @@ function nestedArchive(storage) {
 
 test('backup and restore fsync complete nested directory trees and destination ancestors before success/prune',t=>{
     const {root,storage,state}=fixture(t);seed(state,storage);nestedArchive(storage);
-    storage.updateSettings({revision:0,backupDestination:'nested/location',backupRetentionCount:1},'test-admin');
+    storage.updateSettings({revision:0,backupDestination:'./source/backups/nested/location/',backupRetentionCount:1},'test-admin');
     const events=observeSyncs(t);const destination=path.join(storage.root,'backups/nested/location');
     const first=backup(storage,state,Date.now());const firstSource=path.join(destination,first.name);
-    assertTreePublished(events,events.find(e=>e.kind==='rename'&&e.path===firstSource).from,firstSource,destination);
-    events.length=0;const second=backup(storage,state,Date.now()+1);const source=path.join(destination,second.name);
-    const publication=events.find(e=>e.kind==='rename'&&e.path===source);assertTreePublished(events,publication.from,source,destination);
+    assertTreePublished(events,events.find(e=>e.kind==='sync'&&e.path.endsWith('/archive/deep/leaf')).path.replace(/\/archive\/deep\/leaf$/,''),firstSource,destination);
+    events.length=0;const second=backup(storage,state,Date.now()+2000);const source=path.join(destination,second.name);
+    const publication=events.find(e=>e.kind==='rename'&&e.path===source);assertTreePublished(events,events.find(e=>e.kind==='sync'&&e.path.endsWith('/archive/deep/leaf')).path.replace(/\/archive\/deep\/leaf$/,''),source,destination);assert(events.some(e=>e.kind==='sync'&&e.path===publication.from));
     const prune=events.findIndex(e=>e.kind==='remove'&&e.path===path.join(destination,first.name));
     const rename=events.indexOf(publication);assert(prune>rename);assert(events.slice(rename+1,prune).some(e=>e.kind==='sync'&&e.path===destination));
     events.length=0;const target=path.join(root,'new/restore/target');restore(source,target);
@@ -209,10 +210,10 @@ for(const phase of ['nested directory','publication directory'])test(`backup ${p
     const {storage,state}=fixture(t);seed(state,storage);nestedArchive(storage);configure(storage);
     storage.updateSettings({revision:1,backupRetentionCount:1},'test-admin');
     const destination=path.join(storage.root,'backups/chosen');const first=backup(storage,state,Date.now());
-    const fsync=fs.fsyncSync,rename=fs.renameSync;let published=false,failed=false;
-    t.mock.method(fs,'renameSync',(from,to)=>{const result=rename(from,to);published=true;return result;});
+    const fsync=fs.fsyncSync,link=fs.linkSync;let published=false,failed=false;
+    t.mock.method(fs,'linkSync',(from,to)=>{const result=link(from,to);published=true;return result;});
     t.mock.method(fs,'fsyncSync',fd=>{const file=fs.readlinkSync(`/proc/self/fd/${fd}`);if(!failed&&((phase==='nested directory'&&file.endsWith('/archive/deep/leaf'))||(phase==='publication directory'&&published&&file===destination))){failed=true;throw Error('injected directory fsync failure');}return fsync(fd);});
-    assert.throws(()=>backup(storage,state,Date.now()+1),/directory fsync failure/);assert(failed);
+    assert.throws(()=>backup(storage,state,Date.now()+2000),/directory fsync failure/);assert(failed);
     verify(path.join(destination,first.name));assert.equal(published,phase==='publication directory');
 });
 

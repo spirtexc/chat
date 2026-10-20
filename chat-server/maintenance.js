@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { Storage, safePath, syncFile, calendarCutoff, assertNoSymlinks, VERSION } = require('./storage');
+const {resolveDestination,formatName} = require('./backup-policy');
+const {withSnapshot,writeArchive} = require('./backup-archive');
 const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 function inventory(root, relative = '') {
     const result = [];
@@ -15,7 +17,8 @@ function inventory(root, relative = '') {
     }
     return result;
 }
-function verify(root) {
+function verify(source) { return withSnapshot(source,verifyDirectory); }
+function verifyDirectory(root) {
     assertNoSymlinks(root);
     const manifest = JSON.parse(fs.readFileSync(safePath(root,'manifest.json'),'utf8'));
     if (manifest.version !== VERSION || !Array.isArray(manifest.entries) || !manifest.entries.length) throw new Error('Unsupported snapshot manifest');
@@ -31,8 +34,8 @@ function verify(root) {
     if (!Number.isSafeInteger(manifest.createdAt) || manifest.createdAt < 0 || manifest.recoveryPoint !== new Date(manifest.createdAt).toISOString()) throw new Error('Invalid recovery point');
     return manifest;
 }
-function validateDatabases(root) {
-    const check = new Storage(root);
+function validateDatabases(root,context={}) {
+    const check = new Storage(root,{projectRoot:context.projectRoot,backupDataRoot:context.root || root});
     try {
         const state = { uploads: {}, sessions: {}, adminSessions: {} }; check.load(state);
         for (const schema of ['main','chat']) if (check.db.pragma(`${schema}.foreign_key_check`).length) throw new Error('Database foreign key check failed');
@@ -72,9 +75,10 @@ function backup(storage,state,now=Date.now()) {
     if (storage.db.inTransaction) throw new Error('Snapshot requires exclusive quiescence outside a transaction');
     storage.save(state);
     for (const schema of ['main','chat']) if (storage.db.pragma(`${schema}.integrity_check`,{simple:true}) !== 'ok') throw new Error('Database integrity failed');
-    const destination = safePath(storage.root,`backups/${policy.backupDestination}`);
+    const destination = resolveDestination(storage,policy);
     fs.mkdirSync(destination,{recursive:true,mode:0o700});
     const temporary = fs.mkdtempSync(path.join(destination,'.pending-'));
+    const archiveStage = path.join(destination,`.pending-${crypto.randomBytes(12).toString('hex')}.zip`);
     try {
         for (const name of ['identity.sqlite','chat.sqlite']) copyFile(safePath(storage.root,name),path.join(temporary,name));
         for (const name of ['uploads','archive']) {
@@ -83,19 +87,29 @@ function backup(storage,state,now=Date.now()) {
         }
         const manifest = {version:VERSION,createdAt:now,recoveryPoint:new Date(now).toISOString(),entries:inventory(temporary)};
         fs.writeFileSync(path.join(temporary,'manifest.json'),JSON.stringify(manifest,null,2),{mode:0o600}); syncFile(path.join(temporary,'manifest.json'));
-        verify(temporary); validateDatabases(temporary);
+        verify(temporary); validateDatabases(temporary,storage);
         syncTree(temporary); syncAncestors(destination);
-        const final = path.join(destination,`snapshot-${now}-${crypto.randomBytes(4).toString('hex')}`);
-        fs.renameSync(temporary,final); syncAncestors(destination);
-        // Only our verified snapshots are eligible. Never delete the last good recovery point.
-        const existing = fs.readdirSync(destination).filter(name => /^snapshot-\d+-[a-f0-9]{8}$/.test(name)).map(name => {
-            const root = safePath(destination,name); try { const checked=verify(root); validateDatabases(root); return {root,createdAt:checked.createdAt}; } catch { return null; }
+        const final = path.join(destination,formatName(policy.backupNameFormat,now));
+        writeArchive(temporary,archiveStage,inventory);
+        withSnapshot(archiveStage,root => { verifyDirectory(root); validateDatabases(root,storage); });
+        syncFile(archiveStage); syncAncestors(destination);
+        // link is atomic and fails EEXIST; unlike rename it cannot overwrite a
+        // same-second or intentionally component-free filename collision.
+        fs.linkSync(archiveStage,final); fs.unlinkSync(archiveStage); syncAncestors(destination);
+        const existing = fs.readdirSync(destination).filter(name => /^snapshot-\d+-[a-f0-9]{8}$/.test(name) || name.endsWith('.zip.bak')).map(name => {
+            const root = safePath(destination,name); try { return withSnapshot(root,folder => { const checked=verifyDirectory(folder); validateDatabases(folder,storage); return {root,createdAt:checked.createdAt}; }); } catch { return null; }
         }).filter(Boolean).sort((a,b) => b.createdAt-a.createdAt);
-        for (const entry of existing.slice(Math.max(1,policy.backupRetentionCount))) fs.rmSync(entry.root,{recursive:true});
+        for (const entry of existing.filter(entry => entry.root !== final).slice(Math.max(0,policy.backupRetentionCount-1))) fs.rmSync(entry.root,{recursive:true});
+        fs.rmSync(temporary,{recursive:true,force:true});
         return {name:path.basename(final),recoveryPoint:manifest.recoveryPoint};
-    } catch (error) { fs.rmSync(temporary,{recursive:true,force:true}); throw error; }
+    } catch (error) { fs.rmSync(temporary,{recursive:true,force:true}); fs.rmSync(archiveStage,{force:true}); throw error; }
 }
 function restore(source,target) {
+    source = path.resolve(source); target = path.resolve(target);
+    if (target === source || target.startsWith(source+path.sep)) throw new Error('Restore requires a new empty destination outside the snapshot');
+    return withSnapshot(source,folder => restoreDirectory(folder,target));
+}
+function restoreDirectory(source,target) {
     source = path.resolve(source); target = path.resolve(target);
     assertNoSymlinks(source); assertNoSymlinks(target);
     const manifest = verify(source);
@@ -104,8 +118,8 @@ function restore(source,target) {
     const stage = fs.mkdtempSync(path.join(parent,'.restore-'));
     try {
         for (const entry of manifest.entries) copyFile(safePath(source,entry.path),safePath(stage,entry.path));
-        validateDatabases(stage);
-        const check = new Storage(stage); const state = Object.fromEntries(['uploads','sessions','adminSessions'].map(key => [key,Object.create(null)]));
+        validateDatabases(stage,{root:target});
+        const check = new Storage(stage,{backupDataRoot:target}); const state = Object.fromEntries(['uploads','sessions','adminSessions'].map(key => [key,Object.create(null)]));
         try {
             check.load(state);
             // No authorized file row may resolve outside the new root. Missing/expired records remain explicit.

@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const Database = require('better-sqlite3');
 const VERSION = 1;
+const {DEFAULT_FORMAT, DEFAULT_LOCATION, formatName, resolveDestination} = require('./backup-policy');
 const domains = { users: 'main', invites: 'main', inviteHistory: 'main', archivedUsers: 'main', pendingAccountArchives: 'main', groups: 'chat', messages: 'chat', files: 'chat', dmRelations: 'chat' };
 const arrays = new Set(['groups', 'messages']);
 function assertNoSymlinks(location) {
@@ -46,8 +47,9 @@ function recordRows(state, root) {
     return result;
 }
 class Storage {
-    constructor(root) {
-        this.root = path.resolve(root); root = this.root; assertNoSymlinks(root);
+    constructor(root, options = {}) {
+        this.projectRoot = path.resolve(options.projectRoot || path.join(__dirname,'..'));
+        this.root = path.resolve(root); this.backupDataRoot = path.resolve(options.backupDataRoot || this.root); root = this.root; assertNoSymlinks(root);
         fs.mkdirSync(root, { recursive: true, mode: 0o700 }); fs.chmodSync(root, 0o700);
         if (fs.lstatSync(root).isSymbolicLink()) throw new Error('Data root must not be a symlink');
         const identity = path.join(root, 'identity.sqlite'), chat = path.join(root, 'chat.sqlite');
@@ -82,7 +84,7 @@ class Storage {
                     this.db.prepare(`INSERT INTO ${schema}.meta VALUES ('generation', '0')`).run();
                 }
                 this.db.exec('CREATE INDEX chat.message_history ON records(collection,targetType,targetId,timestamp,id); CREATE TABLE main.settings (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL); CREATE TABLE main.audit (revision INTEGER PRIMARY KEY, actor TEXT NOT NULL, changedAt INTEGER NOT NULL, json TEXT NOT NULL);');
-                this.db.prepare('INSERT INTO main.settings VALUES(1,?)').run(JSON.stringify({ revision: 0, backupIntervalDays: 7, backupRetentionCount: null, backupDestination: null, messageRetentionMonths: 1, cleanupIntervalDays: 7, anchor: Date.now(), status: {} }));
+                this.db.prepare('INSERT INTO main.settings VALUES(1,?)').run(JSON.stringify({ revision: 0, backupIntervalDays: 7, backupRetentionCount: null, backupDestination: DEFAULT_LOCATION, backupLocationVersion: 2, backupNameFormat: DEFAULT_FORMAT, messageRetentionMonths: 1, cleanupIntervalDays: 7, anchor: Date.now(), status: {} }));
             })();
             const pair = this.db.prepare("SELECT value FROM main.meta WHERE key='pairId'").get()?.value;
             if (!pair || pair !== this.db.prepare("SELECT value FROM chat.meta WHERE key='pairId'").get()?.value) throw new Error('Database snapshot pair mismatch');
@@ -124,26 +126,27 @@ class Storage {
         if (value.backupRetentionCount !== null && (!Number.isSafeInteger(value.backupRetentionCount) || value.backupRetentionCount < 1 || value.backupRetentionCount > 100)) throw new Error('Backup retention must be 1–100 snapshots or unset');
         if (value.backupDestination !== null) {
             if (typeof value.backupDestination !== 'string' || value.backupDestination.length > 128) throw new Error('Backup destination must be a relative folder, maximum 128 characters');
-            safePath(this.root, value.backupDestination); safePath(this.root, `backups/${value.backupDestination}`);
+            resolveDestination(this,value);
         }
+        formatName(value.backupNameFormat);
     }
     updateSettings(input, actor) {
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Settings must be an object');
         const old = this.settings();
         if (input.revision !== old.revision) throw Object.assign(new Error('Settings changed. Refresh before saving.'), { status: 409 });
-        const fields = ['revision','backupIntervalDays','backupRetentionCount','backupDestination','messageRetentionMonths','cleanupIntervalDays'];
+        const fields = ['revision','backupIntervalDays','backupRetentionCount','backupDestination','backupNameFormat','messageRetentionMonths','cleanupIntervalDays'];
         if (Object.keys(input).some(key => !fields.includes(key))) throw new Error('Unknown settings field');
-        const next = { ...old, ...input, revision: old.revision + 1, changedAt: Date.now(), actor }; this.validate(next);
+        const next = { ...old, ...input, ...(Object.hasOwn(input,'backupDestination') ? {backupLocationVersion:2} : {}), revision: old.revision + 1, changedAt: Date.now(), actor }; this.validate(next);
         this.db.transaction(() => {
             this.db.prepare('UPDATE main.settings SET json=? WHERE id=1').run(JSON.stringify(next));
-            this.db.prepare('INSERT INTO main.audit VALUES(?,?,?,?)').run(next.revision,actor,next.changedAt,JSON.stringify(Object.fromEntries(fields.filter(key => key !== 'revision').map(key => [key,next[key]]))));
+            this.db.prepare('INSERT INTO main.audit VALUES(?,?,?,?)').run(next.revision,actor,next.changedAt,JSON.stringify({backupLocationVersion:next.backupLocationVersion,...Object.fromEntries(fields.filter(key => key !== 'revision').map(key => [key,next[key]]))}));
         })(); return this.view();
     }
     status(type, result) { const value = this.settings(); value.status[type] = result; this.db.prepare('UPDATE main.settings SET json=? WHERE id=1').run(JSON.stringify(value)); }
     view() {
         const settings = this.settings(), now = Date.now(), ready = settings.backupDestination !== null && settings.backupRetentionCount !== null;
         const due = (kind, days) => (settings.status[kind]?.lastSuccess || settings.anchor) + days * 86400000;
-        return { settings, logoutOnRestart: true, backupReady: ready, setupRequired: ready ? [] : ['Select backup destination and retention count'], nextBackup: ready ? due('backup',settings.backupIntervalDays) : null, nextCleanup: due('cleanup',settings.cleanupIntervalDays), schedulerPollSeconds: 60, cutoff: calendarCutoff(now,settings.messageRetentionMonths) };
+        return { settings, projectRoot: this.projectRoot, backupResolvedDestination: resolveDestination(this,settings), backupProjectRelativeLocation: resolveDestination(this,settings) ? `./${path.relative(this.projectRoot,resolveDestination(this,settings)).split(path.sep).join('/')}/` : DEFAULT_LOCATION, backupNamePreview: formatName(settings.backupNameFormat,now), backupPreviewTime: now, defaultBackupNameFormat: DEFAULT_FORMAT, logoutOnRestart: true, backupReady: ready, setupRequired: ready ? [] : ['Select backup destination and retention count'], nextBackup: ready ? due('backup',settings.backupIntervalDays) : null, nextCleanup: due('cleanup',settings.cleanupIntervalDays), schedulerPollSeconds: 60, cutoff: calendarCutoff(now,settings.messageRetentionMonths) };
     }
 }
 module.exports = { Storage, safePath, syncFile, calendarCutoff, assertNoSymlinks, VERSION };

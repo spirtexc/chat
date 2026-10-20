@@ -57,3 +57,7 @@ The administrator registration-invitations page lists durable code history with 
 ## Stale browser login recovery
 
 Saved user login data is not accepted as proof of server authentication. Before showing chat, the client verifies the saved token using `GET /api/chats`. A protected core-chat API `401`, Socket.IO `Authentication required` rejection, or local session expiry clears the matching saved login and in-memory chat state, returning to Login. Server disconnects are confirmed through the existing HTTP authentication boundary. Initial verification network/non-auth errors show Retry without deleting the token or revealing the chat shell. Transient transport errors alone do not force logout. This is a frontend recovery fix, not durable server session/account storage.
+
+### Local backup-location and filename update
+
+Admin Storage & maintenance now has populated project-relative backup location, draft absolute-path preview, configurable limited numeric UTC datetime filename format and `.zip.bak` preview. New snapshots are genuine verified ZIP archives; existing directory snapshots and destinations remain usable. See [format, migration, limits and recovery contract](STORAGE_DESIGN.md). Local implementation only; no live restart or settings update for this change.

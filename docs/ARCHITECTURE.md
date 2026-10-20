@@ -40,7 +40,7 @@ Group creation adds the authenticated creator as the initial member. A current m
 
 The filesystem archive layout is `data/archive/{accounts,files,staging,weekly,monthly}`. Weekly and monthly archives include manifests with input names, source timestamps, sizes, and SHA-256 checksums; a sidecar manifest records the resulting bundle checksum. Archive creation verifies the tarball before consuming weekly sources. Admin APIs list and download bundles and restore archived accounts.
 
-Version-1 identity/chat SQLite use ATTACH with DELETE rollback journals and FULL synchronous commits, matching installation/generation metadata and entity-level diffs. A single writer/maintenance gate commits before HTTP success or socket delivery. Complete verified snapshots restore only into a new root. Settings and their audit rows are atomic. See [storage contracts and limits](STORAGE_DESIGN.md); the old running preview has not been cut over.
+Version-1 identity/chat SQLite use ATTACH with DELETE rollback journals and FULL synchronous commits, matching installation/generation metadata and entity-level diffs. A single writer/maintenance gate commits before HTTP success or socket delivery. Complete verified snapshots are published as no-overwrite `.zip.bak` ZIP files; bounded verified extraction and legacy-directory snapshots restore only into a new root. Backup locations are versioned project-relative settings; legacy saved locations retain their original resolution until explicitly saved. Settings and their audit rows are atomic. See [storage contracts and limits](STORAGE_DESIGN.md); the old running preview has not been cut over.
 
 ## Administrator workspace
 
