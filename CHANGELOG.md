@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Add populated project-relative backup locations with actual-path previews, configurable limited numeric UTC filename formats and genuine verified `.zip.bak` archives; preserve legacy destinations/directory restores, reject collisions without overwrite, bound safe extraction and retain durable publication/recovery-point checks. Show revision-conflict guidance only for HTTP 409. Exact committed extraction: 29/29 focused tests, frontend build and component lint pass with installed dependency reuse. Full working suite: 50 passes plus two existing failing authorization TODOs. Browser/live activation, physical/off-host and Windows filesystem behavior unverified; no live restart/settings change, push or deployment. Commit: `48a2f3d`.
+
 - Fix Windows/Linux launchers rejecting Tailnet browser requests when private exact-origin configuration was omitted: support explicit `--env-file` paths via Node native parsing, validate backend config before launching, and print allowed origins without credentials. Local-only defaults and occupied-port refusal remain. Seven isolated checks and syntax checks pass; Windows runtime unverified. Implementation does not restart live services. Commit: `b357ae4`.
 
 - Add executable `docs/run.bat` (Windows, two service consoles) and `docs/run.sh` (Linux, supervised owned process groups), using existing npm scripts with shared dependency/runtime/port checks and no automatic installs or replacement of existing services. Syntax checks and nine isolated stub/preflight scenarios pass; Windows runtime remains unverified. Update RUN.md and entry links. No live start/restart, push or deployment. Commit: `f720e65`.

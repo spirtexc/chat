@@ -12,6 +12,10 @@ Local-only implementation; owner verification and independent high-risk review r
 
 Existing unrelated CRLF working-tree edits cause global `git diff --check` noise; scoped staged whitespace checks are the relevant gate. Unrelated edits remain outside this commit.
 
+## Exact committed-source verification
+
+Implementation commit `48a2f3d` was exported with `git archive HEAD` to a disposable `/tmp/chat-backup-committed-*` extraction. Installed backend/frontend `node_modules` were reused by symlink (not a fresh dependency install). The same 29/29 focused tests, frontend build and component lint passed there. This extraction excludes all unrelated dirty work.
+
 ## Limits and remaining checks
 
 - Actual browser interaction, live Admin save/reload, live activation, Windows/other-filesystem hard-link/fsync behavior, physical power-loss/disk-full and off-host recovery are not proven by these tests.
