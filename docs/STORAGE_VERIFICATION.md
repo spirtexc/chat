@@ -6,8 +6,10 @@ Snapshot: 2026-10-20. Local source only; no live restart, data migration, deleti
 
 | Command / scope | Actual result |
 | --- | --- |
-| `node --test --test-concurrency=1 chat-server/*.test.js` | 39 total: **37 actual passes**, zero non-TODO failures, **2 existing executing failing authorization TODOs**, 29.68s |
-| `node --test --test-concurrency=1 chat-server/persistence.test.js chat-server/storage.test.js` | 16/16 pass (5 integration, 11 storage scenarios) |
+| `node --test --test-concurrency=1 chat-server/*.test.js` | 40 total: **38 actual passes**, zero non-TODO failures, **2 existing executing failing authorization TODOs**, latest full working-tree run |
+| Exact committed `bf92974` backend extracted into `/tmp`, clean-install dependencies, serial suite | **35/35 pass**, no TODOs in the committed snapshot (the 5-test authorization review is preserved uncommitted baseline), 25.97s |
+| Exact committed `bf92974` frontend extraction build + changed-component lint | Pass; independent of unrelated dirty frontend edits |
+| `node --test --test-concurrency=1 chat-server/persistence.test.js chat-server/storage.test.js` | 17/17 pass (5 integration, 12 storage scenarios); affected lifecycle/storage rerun after the final archive change: 23/23 pass |
 | `node --test tests/*.test.js` in `chat-ui/` | 8/8 pass |
 | `npx eslint src/components/StorageSettings.jsx src/components/Admin.jsx src/components/MessageBubble.jsx` in `chat-ui/` | Pass |
 | `npm run build` in `chat-ui/` | Pass, Vite 7.3.7, 71 modules |
@@ -29,7 +31,8 @@ Neither pre-existing defect is repaired or counted as a pass by this work. The u
 - Backend-confirmed ENOENT becomes persisted `missing` and appears in loaded history after another crash/restart.
 - Attached DELETE/FULL transaction killed after both database writes but before COMMIT recovers the pre-transaction identity and chat states together.
 - Injected SQL failures during invitation redemption, message send, account deletion and completed-file metadata produce no success acknowledgement/half durable state. No buffered `message:new` escapes a failed send. File chunks remain recoverable after completion commit failure.
-- Durable account tombstone/pending archive retry survives SIGKILL; no account access is restored. A failed JSON mirror is retried after restart.
+- Durable account tombstone/pending archive retry survives SIGKILL; no account access is restored without explicit administrator action. Administrator restore from a still-pending durable snapshot retains the same ID. A failed JSON mirror is retried after restart.
+- Graceful drain rejects queued/new writers and waits for the active writer before shutdown can release root ownership.
 - Aborting a raw chunk request drains/rolls back that operation, then later authenticated HTTP/group writes still succeed. A partial upload cannot be completed successfully.
 - SQL query-only failure restores cache, and policy audit-trigger failure atomically leaves old revision/values intact. Revision conflicts, wrong types/bounds, unknown fields and malicious destinations fail. Anonymous and ordinary-user GET/POST policy requests return 401.
 - Snapshot contains both databases and file hashes, restores into a different root, retains settings, restores no sessions, and preserves authoritative records/bytes. Tampered bytes, symlink roots/ancestors, nonempty overwrite, incomplete/corrupt/future/generation-mismatched database pairs fail without replacing originals.
@@ -41,7 +44,7 @@ Neither pre-existing defect is repaired or counted as a pass by this work. The u
 
 All final backend runs use disposable OS-temp roots. On the initial run, legacy `security.test.js` lacked `CHAT_DATA_DIR` and wrote synthetic data into the **new source default** `data/`, not the running old preview's `chat-server/` root. Its path assumptions also became invalid. The test harness was corrected to create/clean independent temp roots before final verification. Initial synthetic artifacts were provenance-checked and moved to `/tmp/chat-storage-initial-synthetic-preserved/`, not used as an activation database. The existing running server PID 259936/cwd was read-only inspected and was not stopped or reconfigured; it uses the old default. Never use an accidental test root for cutover.
 
-An initial writer-gate regression queued periodic cleanup jobs behind a slow upload, allowing post-chunk expiry before completion. Fixed by coalescing/skipping periodic work while the writer is busy; the slow-upload test now passes in focused and full runs. Premature HTTP close now holds asynchronous writers through their completion callback before rollback/release, rather than failing the entire service on an ordinary disconnect.
+An initial writer-gate regression queued periodic cleanup jobs behind a slow upload, allowing post-chunk expiry before completion. Fixed by coalescing/skipping periodic work while the writer is busy; the slow-upload test now passes in focused and full runs. Premature HTTP close now holds asynchronous writers through their completion callback before rollback/release, rather than failing the entire service on an ordinary disconnect. An exact-commit extraction exposed an additional archive timing race (33 pass, 1 failure): a slow upload could defer expiry past a manual due-archive request. Fixed manual archive execution to stage due expiries under the same gate; the affected 23-scenario rerun passed. No failing check was counted as a pass.
 
 ## Explicitly untested / not completed by implementation lane
 
@@ -61,3 +64,5 @@ An initial writer-gate regression queued periodic cleanup jobs behind a slow upl
 - `chat-ui/src/components/StorageSettings.jsx`: editable policy, honest setup/outcomes, errors/revisions and no immediate purge.
 
 See [storage contract](STORAGE_DESIGN.md), [Admin guide](ADMIN_UI.md) and [operations](OPERATIONS.md).
+
+Implementation refs: initial `f786412`, recorded handoff `e923af8`, shutdown/deferred-expiry/pending-restore follow-up `bf92974`. Changelog records real implementation hashes; no publication occurred.

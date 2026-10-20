@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Drain active async storage writers before shutdown releases database ownership; stage deferred file expiry during manual archive runs and allow safe Admin restoration from durable pending snapshots. Affected lifecycle/storage checks: 23/23 pass; no live service action. Commit: `bf92974`.
+
 - Persist accounts/invitations separately from chat/file metadata in project-contained dual SQLite; commit before responses/events; retain logout-on-restart. Add Admin Storage & maintenance policy/audit, honest setup/outcomes, quiescent verified complete backups/new-root restore, calendar-month cleanup and backend-confirmed missing attachments. Isolated crash/rollback/restore/permission checks pass; two existing authorization TODOs remain, full lint remains failing in unrelated files, and independent review/UI acceptance and live cutover are pending. No live restart, migration, push or deployment. Commit: `f786412`.
 
 - Replace backend auto-repair with Nemotron-only sanitized log classification and idempotent Workboard backlog creation. Confirmed card receipts gate checkpoints; clean scans have a deterministic condition gate, and monitoring history stays visible. Real provider/tool lifecycle and five isolated checks passed; natural timer/restart recovery not observed. No application repair, restart, push or deployment. Commit: `0f75a40`.
