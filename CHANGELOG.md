@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Fix Windows/Linux launchers rejecting Tailnet browser requests when private exact-origin configuration was omitted: support explicit `--env-file` paths via Node native parsing, validate backend config before launching, and print allowed origins without credentials. Local-only defaults and occupied-port refusal remain. Seven isolated checks and syntax checks pass; Windows runtime unverified. Implementation does not restart live services. Commit: `b357ae4`.
+
 - Add executable `docs/run.bat` (Windows, two service consoles) and `docs/run.sh` (Linux, supervised owned process groups), using existing npm scripts with shared dependency/runtime/port checks and no automatic installs or replacement of existing services. Syntax checks and nine isolated stub/preflight scenarios pass; Windows runtime remains unverified. Update RUN.md and entry links. No live start/restart, push or deployment. Commit: `f720e65`.
 
 - Add a Traditional Chinese server startup guide at `docs/RUN.md`, linked from README and Operations, covering prerequisites, dependency installation, separate backend/frontend commands, health checks, environment settings, stopping and troubleshooting. Preserve the old memory-only preview cutover warning. Source/link checks only; no live service action, push or deployment. Commit: `75afc89`.
