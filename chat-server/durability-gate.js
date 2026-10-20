@@ -27,13 +27,18 @@ class DurabilityGate {
     }
     commit(ctx) {
         if (!ctx.active) return;
-        this.storage.save(this.state); this.storage.db.exec('COMMIT'); ctx.active = false;
+        // All entry points share the same fail-closed commit boundary. Work/validation
+        // errors are rolled back by the caller without poisoning admission.
+        try { this.storage.save(this.state); this.storage.db.exec('COMMIT'); }
+        catch (error) { this.failed = true; throw error; }
+        ctx.active = false;
         // A delivery failure cannot undo a durable transaction or turn it into a failed write.
         for (const effect of ctx.effects) { try { effect(); } catch { console.error('[DELIVERY] Post-commit effect failed'); } }
     }
     rollback(ctx) {
         if (!ctx?.active) return;
         try { if (this.storage.db.inTransaction) this.storage.db.exec('ROLLBACK'); }
+        catch (error) { this.failed = true; throw error; }
         finally { for (const key of Object.keys(this.state)) this.state[key] = ctx.before[key]; this.storage.baseline = ctx.baseline; ctx.active = false; }
     }
     hold() {

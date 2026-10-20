@@ -62,7 +62,10 @@ test('failed invitation redemption, message, deletion and file completion never 
     f.sql('identity',"CREATE TRIGGER fail_user BEFORE INSERT ON records WHEN NEW.collection='users' BEGIN SELECT RAISE(ABORT,'injected'); END");
     assert.equal((await f.login('rollback_alice',code)).response.status,503);await f.stop();f.sql('identity','DROP TRIGGER fail_user');f.sql('chat','DROP TRIGGER fail_group');await f.start();admin=await f.admin();let alice=(await f.login('rollback_alice',code)).data;assert(alice.token);
     let socket=await f.connect(alice);let events=0;socket.on('message:new',()=>events++);f.sql('chat',"CREATE TRIGGER fail_message BEFORE INSERT ON records WHEN NEW.collection='messages' BEGIN SELECT RAISE(ABORT,'injected'); END");
-    assert.equal((await f.send(socket,alice,'failed send')).ok,false);await delay(50);assert.equal(events,0);assert.deepEqual((await f.request('/api/messages?targetType=public&targetId=public',alice)).data,[]);f.sql('chat','DROP TRIGGER fail_message');
+    assert.equal((await f.send(socket,alice,'failed send')).ok,false);await delay(50);assert.equal(events,0);assert.equal((await f.request('/api/messages?targetType=public&targetId=public',alice)).response.status,503);
+    assert.equal((await f.request('/api/groups',alice,{name:'must not persist'})).response.status,503);
+    await f.stop();f.sql('chat','DROP TRIGGER fail_message');await f.start();admin=await f.admin();alice=(await f.login('rollback_alice')).data;
+    assert.deepEqual((await f.request('/api/messages?targetType=public&targetId=public',alice)).data,[]);
     const group=(await f.request('/api/groups',alice,{name:'rollback group'})).data;
     f.sql('chat',"CREATE TRIGGER fail_delete BEFORE INSERT ON records WHEN NEW.collection='groups' BEGIN SELECT RAISE(ABORT,'injected'); END");
     assert.equal((await f.request('/api/account',alice,undefined,'DELETE')).response.status,503);await f.stop();f.sql('chat','DROP TRIGGER fail_delete');await f.start();admin=await f.admin();alice=(await f.login('rollback_alice')).data;assert(alice.token);assert.equal((await f.request('/api/chats',alice)).data.groups[0].id,group.id);

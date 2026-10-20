@@ -52,7 +52,9 @@ test('rollback account, invite, membership, file and message writes together wit
     assert.equal(effects,0);assert(state.users.alice);assert(state.invites.code);assert.equal(state.groups[0].members.length,1);assert(state.files.file_1);assert.equal(state.messages.length,1);
     assert.equal(storage.settings().revision,0);assert.equal(storage.db.prepare('SELECT count(*) AS n FROM audit').get().n,0);
     storage.db.exec('DROP TRIGGER chat.fail_insert');
-    await gate.run(()=>{state.messages.push({id:'msg_success',timestamp:Date.now()});gate.defer(()=>effects++);});
+    assert.equal(gate.failed,true);
+    const recoveredGate=new DurabilityGate(storage,state); // Synthetic fault removed; explicit test recovery.
+    await recoveredGate.run(()=>{state.messages.push({id:'msg_success',timestamp:Date.now()});recoveredGate.defer(()=>effects++);});
     assert.equal(effects,1);assert.equal(storage.db.prepare("SELECT count(*) AS n FROM chat.records WHERE collection='messages'").get().n,2);
 });
 
@@ -136,4 +138,99 @@ test('graceful shutdown rejects queued/new writers and waits for active work bef
     const active=gate.run(async()=>{await barrier;finished=true;});await new Promise(resolve=>setImmediate(resolve));
     const queued=gate.run(()=>assert.fail('queued shutdown writer ran'));const rejected=assert.rejects(queued,/shutting down/);
     const drained=gate.drain();await assert.rejects(gate.run(()=>{}),/shutting down/);assert.equal(finished,false);release();await Promise.all([active,drained,rejected]);assert.equal(finished,true);assert.equal(gate.busy,false);
+});
+
+test('COMMIT failure closes admission for queued/new run and exclusive writers, with no effects; restart recovers',async t=>{
+    const {storage,state,gate}=fixture(t);seed(state,storage);let effects=0;let unblock;
+    const barrier=new Promise(resolve=>{unblock=resolve;});
+    const exec=storage.db.exec.bind(storage.db);let inject=true;
+    storage.db.exec=sql=>{if(sql==='COMMIT'&&inject){inject=false;throw Error('injected COMMIT failure');}return exec(sql);};
+    const active=gate.run(async()=>{state.users.alice.username='not durable';gate.defer(()=>effects++);await barrier;});
+    await new Promise(resolve=>setImmediate(resolve));
+    const queued=gate.run(()=>assert.fail('queued writer admitted'));
+    const activeRejected=assert.rejects(active,/COMMIT failure/),queuedRejected=assert.rejects(queued,/Storage unavailable/);
+    unblock();await Promise.all([activeRejected,queuedRejected]);
+    assert.equal(gate.failed,true);assert.equal(effects,0);assert.equal(state.users.alice.username,'alice');
+    await assert.rejects(gate.run(()=>assert.fail('new writer admitted')),/recovery required/);
+    await assert.rejects(gate.exclusive(()=>assert.fail('maintenance admitted')),/recovery required/);
+    assert.equal(JSON.parse(storage.db.prepare("SELECT json FROM records WHERE collection='users'").get().json).username,'alice');
+    storage.close();const reopened=new Storage(storage.root);
+    try {const recovered={};reopened.load(recovered);const recoveredGate=new DurabilityGate(reopened,recovered);await recoveredGate.run(()=>{recovered.users.alice.username='after recovery';});assert.equal(recoveredGate.failed,false);}finally{reopened.close();}
+});
+
+test('ordinary operation validation errors roll back without poisoning admission',async t=>{
+    const {storage,state,gate}=fixture(t);seed(state,storage);
+    await assert.rejects(gate.run(()=>{state.users.alice.username='invalid';throw Error('invalid operation');}),/invalid operation/);
+    assert.equal(gate.failed,false);assert.equal(state.users.alice.username,'alice');
+    await gate.run(()=>{state.users.alice.username='valid';});
+    assert.equal(JSON.parse(storage.db.prepare("SELECT json FROM records WHERE collection='users'").get().json).username,'valid');
+});
+
+function observeSyncs(t) {
+    const events=[];const fsync=fs.fsyncSync,rename=fs.renameSync,remove=fs.rmSync;
+    t.mock.method(fs,'fsyncSync',fd=>{events.push({kind:'sync',path:fs.readlinkSync(`/proc/self/fd/${fd}`)});return fsync(fd);});
+    t.mock.method(fs,'renameSync',(from,to)=>{events.push({kind:'rename',from,path:to});return rename(from,to);});
+    t.mock.method(fs,'rmSync',(root,options)=>{events.push({kind:'remove',path:root});return remove(root,options);});
+    return events;
+}
+function assertTreePublished(events,stage,published,parent) {
+    const rename=events.findIndex(e=>e.kind==='rename'&&e.path===published);assert(rename>=0);
+    for (const relative of ['uploads','archive/deep/leaf','archive/deep','archive','']) {
+        const directory=path.join(stage,relative);const at=events.findIndex(e=>e.kind==='sync'&&e.path===directory);
+        assert(at>=0&&at<rename,`directory not synced before publish: ${directory}`);
+        if(relative)assert(at<events.findIndex(e=>e.kind==='sync'&&e.path===path.dirname(directory)),'descendant must sync before parent');
+    }
+    for(let directory=parent;;directory=path.dirname(directory)) {
+        assert(events.slice(0,rename).some(e=>e.kind==='sync'&&e.path===directory),`ancestor not synced before publish: ${directory}`);
+        assert(events.slice(rename+1).some(e=>e.kind==='sync'&&e.path===directory),`ancestor not synced after publish: ${directory}`);
+        if(path.dirname(directory)===directory)break;
+    }
+}
+function nestedArchive(storage) {
+    const directory=path.join(storage.root,'archive/deep/leaf');fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(path.join(directory,'item'),'archived bytes');
+}
+
+test('backup and restore fsync complete nested directory trees and destination ancestors before success/prune',t=>{
+    const {root,storage,state}=fixture(t);seed(state,storage);nestedArchive(storage);
+    storage.updateSettings({revision:0,backupDestination:'nested/location',backupRetentionCount:1},'test-admin');
+    const events=observeSyncs(t);const destination=path.join(storage.root,'backups/nested/location');
+    const first=backup(storage,state,Date.now());const firstSource=path.join(destination,first.name);
+    assertTreePublished(events,events.find(e=>e.kind==='rename'&&e.path===firstSource).from,firstSource,destination);
+    events.length=0;const second=backup(storage,state,Date.now()+1);const source=path.join(destination,second.name);
+    const publication=events.find(e=>e.kind==='rename'&&e.path===source);assertTreePublished(events,publication.from,source,destination);
+    const prune=events.findIndex(e=>e.kind==='remove'&&e.path===path.join(destination,first.name));
+    const rename=events.indexOf(publication);assert(prune>rename);assert(events.slice(rename+1,prune).some(e=>e.kind==='sync'&&e.path===destination));
+    events.length=0;const target=path.join(root,'new/restore/target');restore(source,target);
+    const restored=events.find(e=>e.kind==='rename'&&e.path===target);assertTreePublished(events,restored.from,target,path.dirname(target));
+    assert.equal(fs.readFileSync(path.join(target,'archive/deep/leaf/item'),'utf8'),'archived bytes');
+});
+
+for(const phase of ['nested directory','publication directory'])test(`backup ${phase} fsync failure preserves previous verified recovery point`,t=>{
+    const {storage,state}=fixture(t);seed(state,storage);nestedArchive(storage);configure(storage);
+    storage.updateSettings({revision:1,backupRetentionCount:1},'test-admin');
+    const destination=path.join(storage.root,'backups/chosen');const first=backup(storage,state,Date.now());
+    const fsync=fs.fsyncSync,rename=fs.renameSync;let published=false,failed=false;
+    t.mock.method(fs,'renameSync',(from,to)=>{const result=rename(from,to);published=true;return result;});
+    t.mock.method(fs,'fsyncSync',fd=>{const file=fs.readlinkSync(`/proc/self/fd/${fd}`);if(!failed&&((phase==='nested directory'&&file.endsWith('/archive/deep/leaf'))||(phase==='publication directory'&&published&&file===destination))){failed=true;throw Error('injected directory fsync failure');}return fsync(fd);});
+    assert.throws(()=>backup(storage,state,Date.now()+1),/directory fsync failure/);assert(failed);
+    verify(path.join(destination,first.name));assert.equal(published,phase==='publication directory');
+});
+
+test('restore nested directory fsync failure never publishes a target or changes source',t=>{
+    const {root,storage,state}=fixture(t);seed(state,storage);nestedArchive(storage);configure(storage);
+    const result=backup(storage,state);const source=path.join(storage.root,'backups/chosen',result.name);const target=path.join(root,'deep/new/target');
+    const fsync=fs.fsyncSync;
+    t.mock.method(fs,'fsyncSync',fd=>{if(fs.readlinkSync(`/proc/self/fd/${fd}`).endsWith('/archive/deep/leaf'))throw Error('restore fsync failed');return fsync(fd);});
+    assert.throws(()=>restore(source,target),/restore fsync failed/);assert.equal(fs.existsSync(target),false);verify(source);
+});
+
+test('restore post-rename ancestor fsync failure reports failure and leaves source recovery point intact',t=>{
+    const {root,storage,state}=fixture(t);seed(state,storage);configure(storage);
+    const result=backup(storage,state);const source=path.join(storage.root,'backups/chosen',result.name);const target=path.join(root,'new/ancestors/target');
+    const fsync=fs.fsyncSync,rename=fs.renameSync;let published=false,failed=false;
+    t.mock.method(fs,'renameSync',(from,to)=>{const result=rename(from,to);published=true;return result;});
+    t.mock.method(fs,'fsyncSync',fd=>{if(published&&fs.readlinkSync(`/proc/self/fd/${fd}`)===path.join(root,'new')){failed=true;throw Error('ancestor fsync failed');}return fsync(fd);});
+    assert.throws(()=>restore(source,target),/ancestor fsync failed/);assert(failed);verify(source);
+    // Rename can be visible despite failed durable publication; never claim success.
+    assert(fs.existsSync(target));
 });

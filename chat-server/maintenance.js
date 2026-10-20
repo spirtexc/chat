@@ -45,6 +45,27 @@ function validateDatabases(root) {
     } finally { check.close(); }
 }
 function copyFile(source,target) { fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700}); fs.copyFileSync(source,target,fs.constants.COPYFILE_EXCL); fs.chmodSync(target,0o600); syncFile(target); }
+// File fsync does not persist its name in the containing directory. Sync every
+// staged directory after its descendants, after validation has closed SQLite.
+function syncTree(root) {
+    for (const entry of fs.readdirSync(root,{withFileTypes:true})) {
+        const child = path.join(root,entry.name);
+        if (entry.isDirectory()) syncTree(child);
+        else if (entry.isFile()) syncFile(child);
+        else throw new Error('Unexpected snapshot file type');
+    }
+    syncFile(root);
+}
+// Include existing ancestors too: a previous failed attempt may have created
+// them without durably linking them. Work from the destination up to the root.
+function syncAncestors(directory) {
+    for (;;) {
+        syncFile(directory);
+        const parent = path.dirname(directory);
+        if (parent === directory) return;
+        directory = parent;
+    }
+}
 function backup(storage,state,now=Date.now()) {
     const policy = storage.settings();
     if (policy.backupDestination === null || policy.backupRetentionCount === null) throw new Error('Backup setup required');
@@ -61,10 +82,11 @@ function backup(storage,state,now=Date.now()) {
             for (const entry of inventory(storage.root,name)) copyFile(safePath(storage.root,entry.path),safePath(temporary,entry.path));
         }
         const manifest = {version:VERSION,createdAt:now,recoveryPoint:new Date(now).toISOString(),entries:inventory(temporary)};
-        fs.writeFileSync(path.join(temporary,'manifest.json'),JSON.stringify(manifest,null,2),{mode:0o600}); syncFile(path.join(temporary,'manifest.json')); syncFile(temporary);
+        fs.writeFileSync(path.join(temporary,'manifest.json'),JSON.stringify(manifest,null,2),{mode:0o600}); syncFile(path.join(temporary,'manifest.json'));
         verify(temporary); validateDatabases(temporary);
+        syncTree(temporary); syncAncestors(destination);
         const final = path.join(destination,`snapshot-${now}-${crypto.randomBytes(4).toString('hex')}`);
-        fs.renameSync(temporary,final); syncFile(destination);
+        fs.renameSync(temporary,final); syncAncestors(destination);
         // Only our verified snapshots are eligible. Never delete the last good recovery point.
         const existing = fs.readdirSync(destination).filter(name => /^snapshot-\d+-[a-f0-9]{8}$/.test(name)).map(name => {
             const root = safePath(destination,name); try { const checked=verify(root); validateDatabases(root); return {root,createdAt:checked.createdAt}; } catch { return null; }
@@ -92,9 +114,9 @@ function restore(source,target) {
             state.messages = state.messages.filter(message => message.timestamp >= cutoff); check.save(state);
             check.status('restore',{lastSuccess:Date.now(),recoveryPoint:manifest.recoveryPoint});
         } finally { check.close(); }
-        syncFile(stage);
+        syncTree(stage); syncAncestors(parent);
         if (fs.existsSync(target)) fs.rmdirSync(target); // Empty only; never overwrites live data.
-        fs.renameSync(stage,target); syncFile(parent);
+        fs.renameSync(stage,target); syncAncestors(parent);
         return {recoveryPoint:manifest.recoveryPoint,destination:target,sessionsRestored:false};
     } catch (error) { fs.rmSync(stage,{recursive:true,force:true}); throw error; }
 }
