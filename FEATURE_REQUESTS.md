@@ -6,12 +6,12 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### Backup location preview and configurable archive filename
 
-- **Status:** Needs your verification (local implementation; independent review and owner/browser verification pending).
+- **Status:** Needs your verification (local implementation; independent review and isolated browser acceptance complete; owner verification/live activation pending).
 - **Confirmed behavior / acceptance criteria:** Resolve populated `./data/backups/` against the project root, not process cwd; `./backups/` changes future storage to the project `backups/` folder. Show absolute-location preview as input changes. Preserve legacy destinations and backups without moving/deleting data. Real ZIP archives use fixed `.zip.bak`; configurable numeric UTC tokens `yyyy`, `yy`, `MM`, `dd`, `HH`, `mm`, `ss` and safe literal prefixes. Default `dd-MM-yyyy_HH-mm-ss` produces `20-10-2026_14-30-00.zip.bak`; blank uses default, omitted components remain omitted. Do not overwrite collisions. Keep coherent verified databases+files, bounded safe extraction, durable publication/retention and legacy directory restore. Report revision-conflict guidance only on HTTP 409.
 - **User clarification:** The repeated old absolute destination was a typo; follow the edited relative location. IBM-style datetime formats are the reference, not a requirement to support all IBM patterns. [IBM numeric token reference](https://www.ibm.com/docs/en/app-connect/11.0.0?topic=function-formatting-parsing-datetimes-as-strings).
 - **Scope:** Local source/tests/docs only; no live restart or settings mutation, push or deployment.
 - **Commit:** `48a2f3d`; exact committed extraction also passes 29/29 focused tests, frontend build and component lint (installed dependencies reused, not a fresh install). Not released or activated.
-- **Verification:** Final focused backend tests 29/29, frontend build and component lint pass; full suite 50 actual passes plus two pre-existing failing authorization TODOs. [Evidence and explicit limits](docs/BACKUP_ARCHIVE_VERIFICATION.md). Review location/name draft previews, blank/omitted format behavior, save/reload and actual ZIP restore after isolated acceptance; no live activation performed.
+- **Verification:** Final focused backend tests 29/29, frontend build and component lint pass; full suite 50 actual passes plus two pre-existing failing authorization TODOs. [Evidence and explicit limits](docs/BACKUP_ARCHIVE_VERIFICATION.md). Independent 29/29 exact-source tests and Chromium default/custom/blank/omitted previews, disposable save/reload, validation/conflict and 320/390px layouts pass. Review-discovered long-name/path overflow is fixed and rechecked with accepted 96/128-character inputs. Owner verification and live activation remain; no live service/settings changes.
 
 ### Repair launcher Tailnet origin configuration
 

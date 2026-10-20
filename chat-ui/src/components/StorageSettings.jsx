@@ -51,7 +51,7 @@ export default function StorageSettings({ request }) {
     finally { operation.current = false; if (alive.current) setBusy(false); }
   };
   const changed = draft && view && JSON.stringify(draft) !== JSON.stringify(draftOf(view));
-  return <section className="admin-panel admin-storage">
+  return <section className="admin-panel admin-storage" style={{ overflowWrap: 'anywhere' }}>
     <div className="admin-section-heading"><h2>Storage &amp; maintenance</h2><button className="admin-secondary" disabled={busy} onClick={load}>{busy ? 'Working…' : 'Reload saved policy & status'}</button></div>
     {error && <p className="admin-alert" role="alert">{error} {conflict ? 'Your edits are preserved. Reload to resolve the revision conflict (discards edits).' : view ? 'Your edits are preserved. Correct the value and save again.' : 'Use Reload to retry.'}</p>}
     {notice && <p className="admin-notice" role="status">{notice}</p>}
