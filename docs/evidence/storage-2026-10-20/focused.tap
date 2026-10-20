@@ -1,0 +1,32 @@
+✔ SIGKILL preserves acknowledged identities, memberships, DM state, attachment bytes and missing status; old sessions fail (2362.624035ms)
+✔ storage API denies users/anonymous, validates policy, detects stale updates and rolls back failed audited writes (645.98698ms)
+✔ failed invitation redemption, message, deletion and file completion never acknowledge or leave half durable state (2191.708083ms)
+✔ durable pending account archive retry survives process kill without restoring access (1047.650785ms)
+✔ aborting an in-flight upload rolls back only that request and does not poison later authenticated operations (601.457282ms)
+✔ entity persistence, portable relative paths, schema and pair generation (15.637963ms)
+✔ rollback account, invite, membership, file and message writes together with audit; no effects before commit (8.81661ms)
+✔ Admin policy validates types, paths, revision and atomic audit without purging on save (8.650267ms)
+✔ complete backup restores a different empty root; validates bytes, sessions excluded and corruption preserved (45.272736ms)
+✔ future/corrupt/incomplete/mismatched databases fail closed without replacing originals (5.619253ms)
+✔ calendar-month cleanup is atomic, scheduled not immediate, and leaves attachment bytes; backup failure keeps recovery points (31.508024ms)
+✔ quiescence excludes concurrent writers and snapshot rejects open transaction (31.084775ms)
+✔ orphan reconciliation never adopts bytes, preserves referenced uploads and writes durable quarantine evidence (5.585514ms)
+✔ generation mismatch rejects a divergent same-installation pair and symlinked ancestor roots (4.760026ms)
+✔ SIGKILL during an attached cross-domain transaction recovers both pre-transaction databases (90.466488ms)
+✔ read-only SQL storage rejects writes and restores cache; verified snapshot retention never deletes last good backup (42.703842ms)
+✔ graceful shutdown rejects queued/new writers and waits for active work before releasing ownership (6.536396ms)
+✔ COMMIT failure closes admission for queued/new run and exclusive writers, with no effects; restart recovers (11.317416ms)
+✔ ordinary operation validation errors roll back without poisoning admission (6.988603ms)
+✔ backup and restore fsync complete nested directory trees and destination ancestors before success/prune (80.43881ms)
+✔ backup nested directory fsync failure preserves previous verified recovery point (33.931568ms)
+✔ backup publication directory fsync failure preserves previous verified recovery point (36.890196ms)
+✔ restore nested directory fsync failure never publishes a target or changes source (25.898128ms)
+✔ restore post-rename ancestor fsync failure reports failure and leaves source recovery point intact (23.56876ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7985.346914

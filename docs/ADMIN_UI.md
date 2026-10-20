@@ -21,7 +21,7 @@ The console uses responsive navigation and a scrollable workspace to accommodate
 
 Local source adds a separate administrator-only section, backed by `GET`/`POST /api/admin/storage`. It shows effective versus unsaved policy, setup-required destination/retention, revision/actor/time, due times and actual recorded outcomes. Backups start unconfigured; backup/cleanup cadence is seven days, message retention one UTC calendar month. Save is atomic and revisioned, preserves edits on failure and does not immediately purge, restart or restore. Reload refreshes policy/status and discards drafts. Administrator/user restart logout is fixed.
 
-The page explains count-based backup retention, constrained relative destination, UTC month-end cutoff, next-cycle cleanup and same-disk recovery limits. Restore remains an operator-only validated-new-root workflow. The existing preview is not activated; independent browser acceptance remains pending. See [storage design](STORAGE_DESIGN.md#admin-storage-and-maintenance-settings).
+The page explains count-based backup retention, constrained relative destination, UTC month-end cutoff, next-cycle cleanup and same-disk recovery limits. Restore remains an operator-only validated-new-root workflow. The existing preview is not activated; Luna scoped native Chromium acceptance passed controls/layout and populated success/cleanup-failure/recovery displays; backup-failure UI remains untested and owner verification remains. See [final evidence](STORAGE_VERIFICATION.md#final-independent-acceptance-disposition-2026-10-20). See [storage design](STORAGE_DESIGN.md#admin-storage-and-maintenance-settings).
 
 ## Existing API boundary
 

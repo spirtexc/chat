@@ -1,0 +1,67 @@
+URL <isolated-loopback-frontend>/admin
+PANEL Storage & maintenance
+Reload saved policy & status
+Backup configured
+Users and administrators are logged out on every backend restart. This policy is fixed.
+Saved revision
+1 · synthetic-admin · 10/20/2026, 1:01:39 AM
+Saved backup policy
+Every 1 days · keep 2 verified snapshots · backups/acceptance
+Saved message policy
+1 calendar month(s), checked every 1 days
+Next backup due
+10/23/2026, 1:01:39 AM
+Next cleanup due
+10/22/2026, 1:01:39 AM
+Current saved-policy message cutoff (UTC)
+2026-09-20T01:04:06.558Z
+Due jobs are checked every 60 seconds while the backend runs; downtime or busy storage delays execution. Calendar cutoffs use UTC and clamp to the last valid day of the target month.
+Backup interval (days)
+Verified backup snapshots to keep (setup required)
+Message retention (calendar months)
+Message cleanup interval (days)
+Backup destination below the data root’s backups/ folder (setup required)
+Backup retention removes only older verified snapshots in the selected destination, never the last verified recovery point. Changing destination does not remove snapshots from the previous destination. Same-disk backups do not protect against disk loss.
+Saved values shown. Saving shorter retention does not delete messages now; the new cutoff applies at the next configured cleanup. Message cleanup does not purge attachment or account archive bytes.
+Save policy
+Recorded maintenance outcomes
+Backup
+Last attempt: 10/22/2026, 1:01:39 AM · Last success: 10/22/2026, 1:01:39 AM
+Recovery point: 2026-10-22T01:01:39.251Z
+Message cleanup
+Last attempt: 10/22/2026, 1:01:39 AM · Last success: 10/21/2026, 1:01:39 AM
+Cleanup failed; no successful cleanup reported. Check storage.
+Last cutoff: 2026-09-21T01:01:39.250Z · Messages deleted: 2
+REFRESHED Storage & maintenance
+Reload saved policy & status
+Backup configured
+Users and administrators are logged out on every backend restart. This policy is fixed.
+Saved revision
+1 · synthetic-admin · 10/20/2026, 1:01:39 AM
+Saved backup policy
+Every 1 days · keep 2 verified snapshots · backups/acceptance
+Saved message policy
+1 calendar month(s), checked every 1 days
+Next backup due
+10/23/2026, 1:01:39 AM
+Next cleanup due
+10/22/2026, 1:01:39 AM
+Current saved-policy message cutoff (UTC)
+2026-09-20T01:04:07.051Z
+Due jobs are checked every 60 seconds while the backend runs; downtime or busy storage delays execution. Calendar cutoffs use UTC and clamp to the last valid day of the target month.
+Backup interval (days)
+Verified backup snapshots to keep (setup required)
+Message retention (calendar months)
+Message cleanup interval (days)
+Backup destination below the data root’s backups/ folder (setup required)
+Backup retention removes only older verified snapshots in the selected destination, never the last verified recovery point. Changing destination does not remove snapshots from the previous destination. Same-disk backups do not protect against disk loss.
+Saved values shown. Saving shorter retention does not delete messages now; the new cutoff applies at the next configured cleanup. Message cleanup does not purge attachment or account archive bytes.
+Save policy
+Recorded maintenance outcomes
+Backup
+Last attempt: 10/22/2026, 1:01:39 AM · Last success: 10/22/2026, 1:01:39 AM
+Recovery point: 2026-10-22T01:01:39.251Z
+Message cleanup
+Last attempt: 10/22/2026, 1:01:39 AM · Last success: 10/21/2026, 1:01:39 AM
+Cleanup failed; no successful cleanup reported. Check storage.
+Last cutoff: 2026-09-21T01:01:39.250Z · Messages deleted: 2

@@ -2,7 +2,7 @@
 
 ## Status and activation boundary
 
-Local implementation, not activated on the existing preview. The running memory-only process and its data must not be stopped, migrated, deleted or restarted by this work. Independent data/security review and ordinary Admin UI acceptance remain separate. See [verification evidence](STORAGE_VERIFICATION.md).
+Local implementation, not activated on the existing preview. The running memory-only process and its data must not be stopped, migrated, deleted or restarted by this work. Astra round 2 passes both high-finding fixes and Luna scoped Admin UI acceptance is recorded; owner verification and live cutover remain separate, not release approval. See [verification evidence](STORAGE_VERIFICATION.md).
 
 Owner decisions: separate identity/chat SQLite files; restart logs out users and administrators; seven-day backup and cleanup cadences; delete messages older than one UTC calendar month at cleanup. Backup destination and snapshot retention are explicit Admin setup choices, initially unset. Message retention does not authorize attachment/archive purging. Changing settings is not a live restart, restore or immediate purge.
 
@@ -77,4 +77,4 @@ Restore checks manifest version, exact file inventory, relative paths, duplicate
 
 ## Remaining review / operational limits
 
-Independent security/data review, Luna browser acceptance, live cutover/export, physical disk-full/power-loss drills, destination-device restore and off-host recovery remain unverified. Existing unrelated authorization TODO failures and cookie/CSRF decisions remain open. Single-process, synchronous prototype-scale storage is not a high-volume/multi-instance design. See [operations](OPERATIONS.md) and [security](SECURITY.md).
+Astra round 2 and Luna scoped browser acceptance are recorded in [verification evidence](STORAGE_VERIFICATION.md). Backup-failure UI, live cutover/export, physical disk-full/power-loss drills, destination-device restore and off-host recovery remain unverified; owner verification remains. Existing unrelated authorization TODO failures and cookie/CSRF decisions remain open. Single-process, synchronous prototype-scale storage is not a high-volume/multi-instance design. See [operations](OPERATIONS.md) and [security](SECURITY.md).

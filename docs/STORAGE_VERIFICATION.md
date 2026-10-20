@@ -1,10 +1,21 @@
 # Storage implementation verification
 
-Snapshot: 2026-10-20. Local source only; no live restart, data migration, deletion, ingress change, push or deployment. Owner/independent acceptance is pending. Synthetic test credentials only; no real administrator password was used.
+Snapshot: 2026-10-20. Local source only; no live restart, data migration, deletion, ingress change, push or deployment. Status: **Needs your verification**; Astra round 2 passes both high findings and scoped Luna Admin UI acceptance is complete with the limits below. This is not release/Done or live activation approval. Synthetic test credentials only; no real administrator password was used.
+
+## Final independent acceptance disposition (2026-10-20)
+
+- **Astra round 2: PASS for both high findings** in `48421b0` (evidence `4f6eb04`). The same reviewer independently executed **24/24** focused checks and both adapted COMMIT/original fsync probes; no new blocking regression identified in those fixes. This closes shared commit-failure admission and durable directory-publication findings, not unrelated authorization defects or every hardware failure mode. [Durable reviewer report](evidence/storage-2026-10-20/ASTRA_ROUND2.md), [independent test log](evidence/storage-2026-10-20/focused.tap), [COMMIT probe](evidence/storage-2026-10-20/commit-probe.log).
+- **Luna native Chromium: scoped ordinary UI acceptance complete.** Main controls, defaults, setup states, validation, conflicts, network-save recovery, keyboard and 320px/390px layout passed. Follow-up populated actual backup/cleanup success, cleanup failure retaining last-success/error and rows, persisted Reload and successful retry recovery. The initial PARTIAL result for populated outcomes is superseded by that follow-up. **Backup-failure UI branch remains untested.** [Final consolidated UI report and outcome text](evidence/storage-2026-10-20/LUNA_FINAL.md).
+- Parent inspected both source reports. Native testing used Chromium 149/ChromeDriver/Selenium against disposable loopback services and synthetic credentials; managed-browser navigation remained policy-blocked and no policy was changed. No live service/data/credentials were used. Archived evidence is task-scoped synthetic report/test/UI text only, not databases or temporary browser profiles.
+- **Owner verification remains; no release/Done, activation or deployment.** Existing two failing authorization TODOs, browser-session security decisions, backup-failure UI, physical fault/off-host recovery drills and live cutover remain open. Historical implementation results below are not mislabeled as independently rerun results.
+
+### Live-memory cutover/export blocker
+
+The old running memory-only process has **no supported coherent exporter**. Disk copies cannot reconstruct current in-memory users/messages/file authorization. Keep it running: a separately reviewed coherent export bridge and reconciled new-root import, or an explicit owner decision accepting live-memory loss, is required **before any stop/restart**. Debugger attachment is not implicitly authorized. Storage implementation approval is not cutover approval. See [controlled cutover plan](STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan). No restart, live migration, push or deployment occurred.
 
 ## Astra high-finding remediation (2026-10-20)
 
-Fix commit: `48421b0`. Independent Astra review of `bf92974` failed two high findings; acceptance is **pending re-review**, not inferred from implementation checks. Report/probes: `/tmp/chat-storage-security-review/REPORT.md`.
+Fix commit: `48421b0`. Independent Astra review of `bf92974` failed two high findings; both findings subsequently **passed independent round-2 re-review**, as recorded above; no acceptance is inferred from implementation checks. Initial report/probes were ephemeral review artifacts; the final durable report is linked above.
 
 - Shared save/COMMIT failures now poison admission before rollback for HTTP, socket and lifecycle `gate.run` callers. Queued/new run and exclusive maintenance writers are rejected. Operation/validation exceptions still roll back without poisoning; rollback failure also closes admission. The original gate is never reset automatically.
 - Backup/restore now fsync the complete staged tree bottom-up **after** SQLite validation/mutation closes, including nested upload/archive directories, and fsync destination ancestors through `/` before rename and again after rename. Backup pruning happens only after durable publication. Any sync failure throws; a post-rename failure may leave a visible target but no success is returned and the previous backup/source recovery point remains preserved.
@@ -22,13 +33,13 @@ Executed remediation evidence (all disposable data roots, synthetic credentials)
 | `node --check` on both changed modules and tests | Pass |
 | Scoped `git diff --check` | Pass |
 
-Evidence: `/tmp/chat-storage-fix-verification/{full.tap,focused.tap,focused-final.tap,fsync-probe.log,commit-probe.js,commit-probe.log,committed.tap,committed-final.tap}`. The first exact-source extraction omitted tracked `scripts/check-health.cjs`, producing one operations-test failure in `committed.tap`; the corrected extraction includes tracked `chat-server/` and `scripts/` from `48421b0` and reuses installed dependency binaries (not a new clean dependency install). No failed check is counted as passed. `focused.tap` is the earlier 23/23 run before the seventh restore-publication test; use `focused-final.tap` for final focused coverage. No physical power-loss, disk-full, device/off-host recovery or browser acceptance is claimed. No live data/restart/cutover/migration/push/deployment; unrelated baseline dirty work is excluded from the fix commits. Parent owns returning these fixes to the same Astra reviewer.
+Evidence: `/tmp/chat-storage-fix-verification/{full.tap,focused.tap,focused-final.tap,fsync-probe.log,commit-probe.js,commit-probe.log,committed.tap,committed-final.tap}`. The first exact-source extraction omitted tracked `scripts/check-health.cjs`, producing one operations-test failure in `committed.tap`; the corrected extraction includes tracked `chat-server/` and `scripts/` from `48421b0` and reuses installed dependency binaries (not a new clean dependency install). No failed check is counted as passed. `focused.tap` is the earlier 23/23 run before the seventh restore-publication test; use `focused-final.tap` for final focused coverage. These implementation runs claim no physical power-loss, disk-full, device/off-host recovery or browser acceptance; separate UI acceptance is recorded above. No live data/restart/cutover/migration/push/deployment; unrelated baseline dirty work is excluded from the fix commits. The parent returned these fixes to the same Astra reviewer; round 2 passed both findings.
 
 ## Earlier implementation checks
 
 | Command / scope | Actual result |
 | --- | --- |
-| `node --test --test-concurrency=1 chat-server/*.test.js` | 40 total: **38 actual passes**, zero non-TODO failures, **2 existing executing failing authorization TODOs**, latest full working-tree run |
+| `node --test --test-concurrency=1 chat-server/*.test.js` | 40 total: **38 actual passes**, zero non-TODO failures, **2 existing executing failing authorization TODOs**, historical pre-remediation working-tree run |
 | Exact committed `bf92974` backend extracted into `/tmp`, clean-install dependencies, serial suite | **35/35 pass**, no TODOs in the committed snapshot (the 5-test authorization review is preserved uncommitted baseline), 25.97s |
 | Exact committed `bf92974` frontend extraction build + changed-component lint | Pass; independent of unrelated dirty frontend edits |
 | `node --test --test-concurrency=1 chat-server/persistence.test.js chat-server/storage.test.js` | 17/17 pass (5 integration, 12 storage scenarios); affected lifecycle/storage rerun after the final archive change: 23/23 pass |
@@ -70,7 +81,7 @@ An initial writer-gate regression queued periodic cleanup jobs behind a slow upl
 
 ## Explicitly untested / not completed by implementation lane
 
-- Independent stronger security/data review and Luna ordinary UI/browser acceptance (parent owns these). No browser interaction, responsive-layout inspection or screenshot evidence is claimed for this new section.
+- Independent stronger security/data review and scoped Luna ordinary UI acceptance are now complete as described above. Backup-failure UI remains untested; physical/live operational limits below are unchanged.
 - Existing live-memory export, old-process debugger attachment, cutover/import, production activation and any live maintenance execution. The old process has no supported coherent exporter; [cutover plan](STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan) requires separately reviewed export or explicit loss acceptance before stopping it.
 - Physical disk-full, power-loss, filesystem fault, destination-device/OS and off-host recovery drills. SQL abort/query-only/SIGKILL tests are evidence for their actual injected conditions, not these unexecuted conditions.
 - A natural seven-day timer run, real user policy configuration and backup retention of real private data. Due-job execution is tested with explicit isolated timestamps.
