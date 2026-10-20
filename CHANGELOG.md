@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Add a Traditional Chinese server startup guide at `docs/RUN.md`, linked from README and Operations, covering prerequisites, dependency installation, separate backend/frontend commands, health checks, environment settings, stopping and troubleshooting. Preserve the old memory-only preview cutover warning. Source/link checks only; no live service action, push or deployment. Commit: `75afc89`.
+
 - Close HTTP/socket/background admission consistently after save/COMMIT failure, and durably publish backups/restores by syncing nested directory trees and destination ancestors before success or old-backup pruning. Targeted durability checks 24/24; full backend 45 actual passes with two existing failing authorization TODOs. Astra round 2 passes both findings (independent 24/24 plus probes); scoped Luna native Chromium acceptance includes actual maintenance success, cleanup failure/last-success/error and recovery. Backup-failure UI and physical/live cutover remain untested; owner verification remains, not release approval. No live service action. Commit: `48421b0`.
 
 - Drain active async storage writers before shutdown releases database ownership; stage deferred file expiry during manual archive runs and allow safe Admin restoration from durable pending snapshots. Affected lifecycle/storage checks: 23/23 pass; no live service action. Commit: `bf92974`.
