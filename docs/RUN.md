@@ -12,13 +12,37 @@
 - **Linux（目前主機）：** 在終端執行 `./docs/run.sh`（或雙擊後選「在終端執行」，取決於桌面設定）。需 Bash 4.3+ 與 `setsid`；`Ctrl+C` 或任一服務退出會停止本次啟動的兩個服務，不影響既有程序。
 - 頁面：`http://127.0.0.1:5173/`；管理頁：`http://127.0.0.1:5173/admin`。
 
-兩個啟動檔都會依自身位置尋找專案，不要求目前工作目錄。啟動前檢查 Node/npm、必要依賴與 `3000`／`5173` 埠號；被占用就拒絕啟動，**不殺程序、不自動安裝、不重啟既有服務**。預檢後仍可能有其他程序搶占埠號，請查看服務輸出；沒有自動重試或切換埠號。啟動使用既有 `npm start`、`npm run dev`，只支援本機 `HOST=127.0.0.1`、`PORT=3000` 與現有前端代理；其他環境設定沿用呼叫端，不自動載入 `.env`。啟動檔會使用既有／預設資料目錄，並非自動建立隔離資料；不得與其他後端共用資料目錄，也不會匯入舊記憶體資料。
+兩個啟動檔都會依自身位置尋找專案，不要求目前工作目錄。啟動前檢查 Node/npm、必要依賴與 `3000`／`5173` 埠號；被占用就拒絕啟動，**不殺程序、不自動安裝、不重啟既有服務**。預檢後仍可能有其他程序搶占埠號，請查看服務輸出；沒有自動重試或切換埠號。啟動使用既有後端 `node server.js` 與前端 `npm run dev`，只支援本機 `HOST=127.0.0.1`、`PORT=3000` 與現有前端代理；其他環境設定沿用呼叫端，不自動載入 `.env`；可用下方 `--env-file` 明確載入私有設定。啟動檔會使用既有／預設資料目錄，並非自動建立隔離資料；不得與其他後端共用資料目錄，也不會匯入舊記憶體資料。
 
 Linux 可由任意目錄執行完整路徑：
 
 ```sh
 /home/spi/chat/docs/run.sh
 ```
+
+### 使用 Tailnet／自訂來源
+
+直接雙擊或無參數執行只使用本機來源預設值。透過 Tailnet 網址開啟時，必須明確載入包含該 **完整 HTTPS origin（含埠號）** 的私有設定，否則 API 會回覆 `Origin not allowed`。不會自動猜測、讀取主機私有檔或放寬來源。
+
+Linux（此主機既有設定）：
+
+```sh
+./docs/run.sh --env-file /home/spi/.config/chat/preview.env
+```
+
+Windows（換成你自己的檔案）：
+
+```bat
+docs\run.bat --env-file "C:\private\chat-server.env"
+```
+
+設定檔示意（不是 shell 腳本；勿提交真實憑證）：
+
+```dotenv
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://your-host.your-tailnet.ts.net:8443
+```
+
+啟動檔以 Node 原生 `--env-file` 載入，不執行檔案內容；相對檔案路徑以呼叫端目前目錄解析，後端設定內的相對路徑仍以 `chat-server/` 為基準。已存在的呼叫端環境變數優先於檔案；若有舊的 `CORS_ORIGINS`，需先修正／取消該變數。預檢會列出允許的瀏覽器 origins 並驗證設定，不輸出憑證。**不要用 `*`、關閉驗證或改寫代理 Origin。** 這些命令不會取代正在運行的程序；埠被占用仍拒絕啟動。
 
 ## 1. 啟動前準備
 
@@ -120,7 +144,7 @@ node --env-file=/absolute/private/chat-server.env server.js
 | `EADDRINUSE` 或 Vite 埠號被佔用 | 辨識既有服務；不要殺程序或重啟舊預覽。 |
 | `npm ci` 原生模組安裝失敗 | 核對 Node 支援版本與原生編譯工具；保留鎖定檔，不以刪除鎖定檔迴避問題。 |
 | 網頁開得了但 API／即時訊息失敗 | 確認兩個終端仍在執行、後端健康檢查通過，並使用前端的 5173 網址。 |
-| `Origin not allowed` | 核對瀏覽器實際 origin 與 `CORS_ORIGINS`；不要改成萬用來源。 |
+| `Origin not allowed` | 以 `--env-file` 明確載入包含瀏覽器完整 origin 的私有設定；核對預檢 origins 與呼叫端覆寫值。已運行的程序不會自動套用。 |
 | `401` 或重啟後需要重新登入 | 重新登入；重新啟動不保留 bearer session。 |
 | `Data root locked` | 確認是否已有後端或還原程序使用根目錄；不要任意刪 `.writer-lock`。 |
 | 資料庫不完整、損壞或儲存提交失敗 | 保留原始資料與恢復點，查容量／權限並參照 [備份與還原](OPERATIONS.md#durable-maintenance-and-recovery-not-activated-on-current-preview)；不要刪資料庫或改用空白根目錄掩蓋錯誤。 |

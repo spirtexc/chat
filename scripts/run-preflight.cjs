@@ -12,6 +12,8 @@ async function main() {
         (process.env.PORT && process.env.PORT !== '3000')) {
         throw new Error('This launcher requires HOST=127.0.0.1 and PORT=3000 for the existing Vite proxy.');
     }
+    const config = require('../chat-server/runtime-config').readConfig();
+    console.log(`Backend browser origins: ${config.origins.join(', ')}`);
     const root = path.resolve(__dirname, '..');
     const backend = createRequire(path.join(root, 'chat-server', 'package.json'));
     const frontend = createRequire(path.join(root, 'chat-ui', 'package.json'));

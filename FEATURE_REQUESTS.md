@@ -4,6 +4,13 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Repair launcher Tailnet origin configuration
+
+- **Status:** Needs your verification
+- **Behavior / acceptance criteria:** Windows/Linux launchers accept explicit `--env-file` paths (including spaces), use Node native parsing and validate runtime configuration before either service starts. Local-only defaults remain; Tailnet requires an exact configured origin. Never stop existing listeners, rewrite origins, or expose the backend.
+- **Diagnosis:** The current launcher-started backend omitted `CORS_ORIGINS`, so Tailnet API requests are rejected while loopback reaches authentication. Current process holds both SQLite databases; historical memory-only status is not evidence for this new process.
+- **Verification:** Bash/Node syntax plus seven isolated argument/env/config/owned-process checks pass. Windows execution remains unverified. Fix staged locally; live activation is coordinated separately and requires session re-login after restart. No live process changes by implementation lane.
+
 ### 可執行伺服器啟動檔（Windows .bat／Linux .sh）
 
 - **Status:** Needs your verification

@@ -48,7 +48,9 @@ cd /home/spi/chat/chat-server
 node --env-file=/home/spi/.config/chat/preview.env server.js
 ```
 
-Start Vite separately with `npm run dev -- --host 127.0.0.1 --strictPort` from `chat-ui/`. Keep these long-running processes in persistent host terminals/process sessions. Plain `npm start` uses local-only default origins and will reject Tailnet browser requests with `Origin not allowed`. Do not replace exact-origin checks with a wildcard or rewrite the browser Origin in the proxy. No Tailscale mapping changes are needed.
+Alternatively, start both services with `./docs/run.sh --env-file /home/spi/.config/chat/preview.env` from the project root (Windows: `docs\run.bat --env-file "C:\private\server.env"` with a local file). The launcher validates configuration, prints only allowed origins, and refuses occupied ports; it never replaces an existing service. Existing shell environment overrides env-file values. See [launcher guide](RUN.md#使用-tailnet自訂來源).
+
+For the manual backend command above, start Vite separately with `npm run dev -- --host 127.0.0.1 --strictPort` from `chat-ui/`. Keep these long-running processes in persistent host terminals/process sessions. Plain `npm start` uses local-only default origins and will reject Tailnet browser requests with `Origin not allowed`. Do not replace exact-origin checks with a wildcard or rewrite the browser Origin in the proxy. No Tailscale mapping changes are needed.
 
 Verification on 2026-10-19: Tailnet `/admin` returned 200; protected admin API via HTTPS and the local Vite proxy returned 401 (authentication required) with the correct allow-origin header; an untrusted origin returned 403. Both listeners remained loopback. Real administrator login remains for owner verification.
 

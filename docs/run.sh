@@ -12,7 +12,21 @@ for command in node npm setsid; do
         exit 1
     fi
 done
-node "$root/scripts/run-preflight.cjs"
+node_args=()
+if (( $# )); then
+    if (( $# != 2 )) || [[ $1 != --env-file ]]; then
+        echo 'Usage: run.sh [--env-file /absolute/private/server.env]' >&2
+        exit 1
+    fi
+    if [[ ! -f $2 || ! -r $2 ]]; then
+        echo 'Environment file must be a readable regular file.' >&2
+        exit 1
+    fi
+    env_file="$(cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")"
+    node_args+=("--env-file=$env_file")
+fi
+# Native Node env loading: no shell sourcing or execution of file contents.
+(cd "$root/chat-server" && node "${node_args[@]}" "$root/scripts/run-preflight.cjs")
 export HOST=127.0.0.1 PORT=3000
 pids=()
 cleanup() {
@@ -25,7 +39,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 echo 'Starting chat. Open http://127.0.0.1:5173/ after both services are ready.'
 echo 'Ctrl+C stops only this launch. Existing services are never restarted.'
-(cd "$root/chat-server" && exec setsid npm start) &
+(cd "$root/chat-server" && exec setsid node "${node_args[@]}" server.js) &
 pids+=("$!")
 (cd "$root/chat-ui" && exec setsid npm run dev -- --host 127.0.0.1 --port 5173 --strictPort) &
 pids+=("$!")
