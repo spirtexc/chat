@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Add executable `docs/run.bat` (Windows, two service consoles) and `docs/run.sh` (Linux, supervised owned process groups), using existing npm scripts with shared dependency/runtime/port checks and no automatic installs or replacement of existing services. Syntax checks and nine isolated stub/preflight scenarios pass; Windows runtime remains unverified. Update RUN.md and entry links. No live start/restart, push or deployment. Commit: `f720e65`.
+
 - Add a Traditional Chinese server startup guide at `docs/RUN.md`, linked from README and Operations, covering prerequisites, dependency installation, separate backend/frontend commands, health checks, environment settings, stopping and troubleshooting. Preserve the old memory-only preview cutover warning. Source/link checks only; no live service action, push or deployment. Commit: `75afc89`.
 
 - Close HTTP/socket/background admission consistently after save/COMMIT failure, and durably publish backups/restores by syncing nested directory trees and destination ancestors before success or old-backup pruning. Targeted durability checks 24/24; full backend 45 actual passes with two existing failing authorization TODOs. Astra round 2 passes both findings (independent 24/24 plus probes); scoped Luna native Chromium acceptance includes actual maintenance success, cleanup failure/last-success/error and recovery. Backup-failure UI and physical/live cutover remain untested; owner verification remains, not release approval. No live service action. Commit: `48421b0`.

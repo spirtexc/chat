@@ -8,6 +8,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 - **Status:** Needs your verification
 - **User clarification:** 要類似 Windows `.bat` 的啟動檔，不只是說明文件。
+- **Commit / release:** `f720e65`；本機實作，未推送／部署／發布。
 - **Behavior / acceptance criteria:** `docs/run.bat` 開啟前後端命令視窗，Linux `docs/run.sh` 一併啟動前後端並管理本次子程序。相對啟動檔定位專案；檢查 Node/npm／依賴／預設埠號，錯誤清楚顯示且不終止既有服務、不自動安裝、不改配置。保留舊記憶體資料切換限制與 RUN.md 說明。
 - **Scope:** 使用既有 npm scripts 與 Node/Bash/Windows cmd，不加套件。不啟動或重啟現有服務。
 - **Verification:** Bash／Node 語法與隔離 stub 路徑驗證；Windows 實機未驗證（此主機無 cmd.exe）。未安裝依賴、未啟動真服務、未推送／部署／發布。請確認啟動檔使用方式；先前文件提交 `75afc89`。
