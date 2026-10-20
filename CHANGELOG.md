@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Persist accounts/invitations separately from chat/file metadata in project-contained dual SQLite; commit before responses/events; retain logout-on-restart. Add Admin Storage & maintenance policy/audit, honest setup/outcomes, quiescent verified complete backups/new-root restore, calendar-month cleanup and backend-confirmed missing attachments. Isolated crash/rollback/restore/permission checks pass; two existing authorization TODOs remain, full lint remains failing in unrelated files, and independent review/UI acceptance and live cutover are pending. No live restart, migration, push or deployment. Commit: `f786412`.
+
 - Replace backend auto-repair with Nemotron-only sanitized log classification and idempotent Workboard backlog creation. Confirmed card receipts gate checkpoints; clean scans have a deterministic condition gate, and monitoring history stays visible. Real provider/tool lifecycle and five isolated checks passed; natural timer/restart recovery not observed. No application repair, restart, push or deployment. Commit: `0f75a40`.
 
 - Click masked administrator invitation tokens to copy full original codes on demand; default to usable codes only with a “Show unusable codes” toggle including expired/redeemed/revoked history; toggle ascending/descending from all five headers. Build/lint, frontend/lifecycle and Chromium clipboard/error/filter/sort checks pass. New backend API activation awaits an approved restart/reset; no live restart or public release. Commit: `76726c9`.

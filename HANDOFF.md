@@ -57,3 +57,10 @@ Important launch blockers remain: open auto-registration, incomplete full author
 ## Invitation copying/filter/sort activation pending
 
 The invitation row-copy API and unusable filtering are implemented and tested in isolated environments. The live backend has not been restarted for these changes, so `/api/admin/invites/:id/code` remains unavailable there and the complete unusable filter needs the new backend. Frontend sort/default active filtering can load through Vite. Activation requires a backend restart that loses current memory-only accounts, sessions and invitations; obtain owner approval for this new reset. Preserve existing runtime environment and network boundary. No push/public deployment.
+
+## Durable SQLite / Admin maintenance local handoff — 2026-10-20
+
+- Implementation commit: `f786412`. Read [storage contract/cutover](docs/STORAGE_DESIGN.md) and [executed evidence / untested gates](docs/STORAGE_VERIFICATION.md). Local source only; preview PID 259936 was not restarted/reconfigured. No production database migration, live deletion, push or deployment.
+- Full current working-tree serial backend run: 37 real passes, 2 executing failing pre-existing authorization TODOs, no other failures. Sixteen new storage/integration scenarios pass; frontend unit tests 8/8 and changed-component lint/build pass. Whole-tree lint still fails with 274 errors in existing files. Independent stronger security/data review and Luna UI/browser acceptance remain parent-owned gates.
+- Backup destination/retention are deliberately unset; configure in Admin only after separate activation. The old process has no supported coherent memory exporter; preserve it until separately reviewed export or explicit state-loss acceptance. Do not run the new source against a live root or treat disk archives as full old-memory recovery.
+- Baseline dirty files/review artifacts were selectively preserved, not swept into the storage commit. Legacy security tests now use disposable roots. Initial synthetic default-root test artifacts were provenance-checked and preserved at `/tmp/chat-storage-initial-synthetic-preserved/`; they are not an activation database.
