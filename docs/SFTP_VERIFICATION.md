@@ -2,7 +2,12 @@
 
 Not an activation/release or independent security sign-off. Production listeners, accounts, files, environment and service managers were not changed. Official SFTPGo release was downloaded only under `/tmp/chat-sftp-baseline/`; the protocol test dependency `ssh2` was installed only in that disposable test prefix, not application manifests. Existing application dependencies were reused (not a fresh install).
 
-## Executed
+## Independent adversarial findings and guardian repair
+
+- **Unresolved HIGH / activation blocked:** successful stat at old deadline minus 200 ms, followed by immediate disconnect, is absent from `/connections`; the baseline archives the account and purges its home. A separate 900-ms supervisor pause also exposes expiry-before-activity arbitration. Existing protocol passes do not disprove these findings. Reliable complete protocol-side activity delivery and backend lifecycle coordination remain required.
+- **Guardian repair `9e0313b`:** real SFTPGo protocol/registry/backup suite passes **5/5** after adding Node SIGSTOP plus backend shutdown for 3.5 seconds, asserting established access fails; retained tests cover actual nested SFTPGo control SIGSTOP and supervisor SIGKILL. Adapted independent `/tmp/sftp-fixed-stalled-supervisor.cjs` also reports `existingSFTPAccessRejected:true`. Node → Python guardian → SFTPGo is now the process topology. The separate guardian enforces absolute monotonic leases; no whole-host-freeze scheduling guarantee is claimed. These are owning-lane working-source checks, not independent sign-off or an exact archive rerun.
+
+## Earlier executed baseline
 
 - Exact source commit **`ac0b689`** extracted with `git archive` under `/tmp/chat-sftp-committed-capnol__`: **29/29 focused protocol/backup/storage tests pass**, 0 skips/failures/TODOs, using native SFTPGo 2.7.6 and existing installed dependencies. Exact committed frontend build and scoped Admin/UserStorage lint also pass. Full extraction output: `/tmp/chat-sftp-baseline/committed-tests.log`. This includes whole-website restore generation rotation, Linux parent-death containment and managed-space admission. It is an owning-lane check, not independent review.
 

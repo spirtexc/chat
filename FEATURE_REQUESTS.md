@@ -6,7 +6,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### Per-user SFTP using chat website accounts
 
-- **Status:** Needs your verification (local source/checks; independent review and activation pending).
+- **Status:** Blocked (independent HIGH: closed-session stat activity can be lost and cause erroneous expiry/purge; requires reliable protocol-side activity delivery and coordinated lifecycle arbitration).
 - **Confirmed behavior:** Real SFTP using chat username/password; automatic private ID-based homes, no SSH shell. Default 5 GB (5,000,000,000 bytes), administrator can adjust each account and view actual used bytes, creation time and effective inactivity expiry. Admin can mark individual accounts **Never expires** (not a login lock). Successful website and SFTP login/activity extend the same inactivity deadline.
 - **Expiry / backup:** Expired accounts lose access and personal files are purged without retention. Personal bytes never enter website backup/restore. Restoring website accounts/snapshots must not resurrect deleted personal bytes.
 - **Acceptance criteria:** Maintained SFTPGo integration with authoritative website credential checks; password auth only, isolated homes, no symlink creation, FTP/WebDAV/shell disabled; positive per-user quotas and truthful unavailable/stale usage; administrator authorization and validation for changes; effective deadline enforced for existing connections, no revival by post-deadline activity; fail closed on backend/control outage, surface purge errors and bounded scheduling latency honestly. Persistent personal-space revocation outside website snapshots prevents rollback resurrecting spaces. Isolated protocol/auth/traversal/quota/expiry/pinned/failure/backup checks plus frontend build/lint.
@@ -14,6 +14,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Preflight:** Official SFTPGo external-auth hook and REST connection/user APIs; Community v2.7.6, AGPL-3.0-only. External auth alone cannot disconnect existing sessions, so a managed supervisor/control lease is required. No custom SFTP protocol or paid service.
 
 - **Verification:** Real SFTPGo 2.7.6 ARM64 protocol + registry/backup tests 5/5 pass; serial backend 55 actual passes plus two executing failing authorization TODOs; frontend build/scoped lint and synthetic Chromium quota/pin/usage/unavailable/mobile checks pass. Linux kernel parent-death containment verified by actual supervisor SIGKILL. [Evidence and limitations](docs/SFTP_VERIFICATION.md). No live installation/restart, public listener, push or release.
+- **Guardian repair:** `9e0313b`; separately scheduled monotonic lease guardian closes established access despite Node SIGSTOP plus backend outage. Real protocol/registry/backup checks 5/5 and adapted independent suspension repro pass. This does not resolve the activity-loss HIGH finding.
 - **Implementation:** `ac0b689` (local source), exact committed extraction 29/29 focused protocol/backup/storage checks and frontend build/scoped lint pass with installed dependency reuse. Operator must select dedicated unprivileged identity/restart setup and review the documented expiry-outage behavior.
 
 

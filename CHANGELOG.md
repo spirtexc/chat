@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Fix suspended-supervisor access leakage with an independently scheduled Python guardian and absolute monotonic lease; preserve kernel parent-death containment across both descendants. Real SFTPGo protocol/registry/backup checks 5/5 plus adapted independent SIGSTOP/backend-outage repro pass. Independent HIGH lost closed-session activity/erroneous-expiry finding remains unresolved; activation blocked. Commit: `9e0313b`.
+
 - Add optional per-chat-user SFTPGo integration with isolated personal spaces, default 5 GB, individual Admin quota/used-capacity/creation/expiry and Never expires controls. Share website/SFTP inactivity activity, revoke and purge expired homes, exclude personal bytes from website backups and rotate restored accounts to fresh spaces. Linux supervisor/control lease and kernel parent-death containment fail access closed; purge/authority failures remain visible and retry. Exact committed extraction 29/29 focused tests including real SFTPGo protocol, frontend build/scoped lint; synthetic Chromium desktop/mobile checks pass. Independent review/owner verification and live setup remain; no installation, restart, public listener, push or release. Commit: `ac0b689`.
 
 - Keep long backup filename/location previews and saved paths inside mobile layouts using component-local wrapping. Same-reviewer Chromium acceptance passes default/custom/blank/omitted names, disposable save/reload, validation/conflict handling and accepted 96-character names/128-character locations at 320px and 390px; component lint/build pass. Independent exact-source backend checks: 29/29. No live settings/service changes, restart or deployment. Fix: `2f9efeb`.
