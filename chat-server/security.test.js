@@ -4,6 +4,10 @@ const { spawn } = require('node:child_process');
 const net = require('node:net');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const { afterEach } = require('node:test');
+let testDataDir;
+afterEach(() => { if (testDataDir) fs.rmSync(testDataDir, { recursive: true, force: true }); });
 const crypto = require('node:crypto');
 const { io: ioClient } = require('socket.io-client');
 
@@ -43,9 +47,10 @@ async function freePort() {
 test('security controls: CORS, auth, login throttling, upload integrity and ownership', async () => {
     const port = await freePort();
     const baseUrl = `http://127.0.0.1:${port}`;
+    testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-security-'));
     const server = spawn(process.execPath, ['server.js'], {
         cwd: __dirname,
-        env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', CORS_ORIGINS: 'http://allowed.example' },
+        env: { ...process.env, CHAT_DATA_DIR: testDataDir, PORT: String(port), HOST: '127.0.0.1', CORS_ORIGINS: 'http://allowed.example' },
         stdio: ['ignore', 'pipe', 'pipe']
     });
     let output = '';
@@ -144,7 +149,7 @@ test('security controls: CORS, auth, login throttling, upload integrity and owne
         });
         assert.equal(completed.status, 200);
         const { fileId } = await completed.json();
-        createdFilePath = path.join(__dirname, 'uploads', `${fileId}.txt`);
+        createdFilePath = path.join(testDataDir, 'uploads', `${fileId}.txt`);
         assert.deepEqual(Buffer.from(await (await fetch(`${baseUrl}/api/files/${fileId}`, { headers: authHeaders })).arrayBuffer()), payload);
 
         assert.equal((await fetch(`${baseUrl}/api/files/${fileId}`, {
@@ -229,7 +234,7 @@ test('security controls: CORS, auth, login throttling, upload integrity and owne
             });
             assert.equal(init.status, 200);
             const data = await init.json();
-            tempDirs.push(path.join(__dirname, 'temp_uploads', data.uploadId));
+            tempDirs.push(path.join(testDataDir, 'temp_uploads', data.uploadId));
         }
         assert.equal((await fetch(`${baseUrl}/api/upload/init`, {
             method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' },
@@ -259,10 +264,11 @@ test('security controls: CORS, auth, login throttling, upload integrity and owne
 test('inactive temporary uploads expire and are removed', async () => {
     const port = await freePort();
     const baseUrl = `http://127.0.0.1:${port}`;
+    testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-security-'));
     const server = spawn(process.execPath, ['server.js'], {
         cwd: __dirname,
         env: {
-            ...process.env, PORT: String(port), HOST: '127.0.0.1',
+            ...process.env, CHAT_DATA_DIR: testDataDir, PORT: String(port), HOST: '127.0.0.1',
             CORS_ORIGINS: 'http://allowed.example', UPLOAD_IDLE_TIMEOUT_MS: '250', UPLOAD_CLEANUP_INTERVAL_MS: '50'
         },
         stdio: 'ignore'
@@ -288,7 +294,7 @@ test('inactive temporary uploads expire and are removed', async () => {
             body: JSON.stringify({ filename: 'idle.bin', size: 1, hash: crypto.createHash('sha256').update('x').digest('hex') })
         });
         const { uploadId } = await upload.json();
-        uploadDir = path.join(__dirname, 'temp_uploads', uploadId);
+        uploadDir = path.join(testDataDir, 'temp_uploads', uploadId);
         await new Promise(resolve => setTimeout(resolve, 500));
         assert.equal(await fs.promises.stat(uploadDir).then(() => true, () => false), false, 'stale temporary directory must be removed');
         assert.equal((await fetch(`${baseUrl}/api/upload/chunk?uploadId=${uploadId}&chunkIndex=0`, {
@@ -304,10 +310,11 @@ test('inactive temporary uploads expire and are removed', async () => {
 test('stale-upload cleanup does not delete a session during a slow chunk write', async () => {
     const port = await freePort();
     const baseUrl = `http://127.0.0.1:${port}`;
+    testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-security-'));
     const server = spawn(process.execPath, ['server.js'], {
         cwd: __dirname,
         env: {
-            ...process.env, PORT: String(port), HOST: '127.0.0.1',
+            ...process.env, CHAT_DATA_DIR: testDataDir, PORT: String(port), HOST: '127.0.0.1',
             CORS_ORIGINS: 'http://allowed.example', UPLOAD_IDLE_TIMEOUT_MS: '150', UPLOAD_CLEANUP_INTERVAL_MS: '25'
         },
         stdio: 'ignore'
@@ -340,7 +347,7 @@ test('stale-upload cleanup does not delete a session during a slow chunk write',
         });
         assert.equal(init.status, 200);
         const { uploadId } = await init.json();
-        uploadDir = path.join(__dirname, 'temp_uploads', uploadId);
+        uploadDir = path.join(testDataDir, 'temp_uploads', uploadId);
 
         let timer;
         const body = new ReadableStream({
@@ -364,7 +371,7 @@ test('stale-upload cleanup does not delete a session during a slow chunk write',
         });
         assert.equal(complete.status, 200, 'chunk session must survive cleanup while its writer is active');
         const { fileId } = await complete.json();
-        createdFilePath = path.join(__dirname, 'uploads', `${fileId}.bin`);
+        createdFilePath = path.join(testDataDir, 'uploads', `${fileId}.bin`);
         assert.deepEqual(Buffer.from(await (await fetch(`${baseUrl}/api/files/${fileId}`, { headers: authHeaders })).arrayBuffer()), payload);
     } finally {
         server.kill('SIGTERM');
@@ -377,10 +384,11 @@ test('stale-upload cleanup does not delete a session during a slow chunk write',
 test('chunk arriving after stale cleanup gets a not-found response', async () => {
     const port = await freePort();
     const baseUrl = `http://127.0.0.1:${port}`;
+    testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-security-'));
     const server = spawn(process.execPath, ['server.js'], {
         cwd: __dirname,
         env: {
-            ...process.env, PORT: String(port), HOST: '127.0.0.1',
+            ...process.env, CHAT_DATA_DIR: testDataDir, PORT: String(port), HOST: '127.0.0.1',
             CORS_ORIGINS: 'http://allowed.example', UPLOAD_IDLE_TIMEOUT_MS: '150', UPLOAD_CLEANUP_INTERVAL_MS: '25'
         },
         stdio: 'ignore'
@@ -408,7 +416,7 @@ test('chunk arriving after stale cleanup gets a not-found response', async () =>
             body: JSON.stringify({ filename: 'late.bin', size: payload.length, hash: crypto.createHash('sha256').update(payload).digest('hex') })
         });
         const { uploadId } = await init.json();
-        uploadDir = path.join(__dirname, 'temp_uploads', uploadId);
+        uploadDir = path.join(testDataDir, 'temp_uploads', uploadId);
         await new Promise(resolve => setTimeout(resolve, 300));
         const lateChunk = await fetch(`${baseUrl}/api/upload/chunk?uploadId=${uploadId}&chunkIndex=0`, {
             method: 'POST', headers: authHeaders, body: payload
@@ -425,10 +433,11 @@ test('chunk arriving after stale cleanup gets a not-found response', async () =>
 test('upload sessions have a hard maximum lifetime despite recent activity', async () => {
     const port = await freePort();
     const baseUrl = `http://127.0.0.1:${port}`;
+    testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-security-'));
     const server = spawn(process.execPath, ['server.js'], {
         cwd: __dirname,
         env: {
-            ...process.env, PORT: String(port), HOST: '127.0.0.1',
+            ...process.env, CHAT_DATA_DIR: testDataDir, PORT: String(port), HOST: '127.0.0.1',
             CORS_ORIGINS: 'http://allowed.example', UPLOAD_IDLE_TIMEOUT_MS: '5000',
             UPLOAD_MAX_LIFETIME_MS: '250', UPLOAD_CLEANUP_INTERVAL_MS: '25'
         },
@@ -457,7 +466,7 @@ test('upload sessions have a hard maximum lifetime despite recent activity', asy
             body: JSON.stringify({ filename: 'lifetime.bin', size: payload.length, hash: crypto.createHash('sha256').update(payload).digest('hex') })
         });
         const { uploadId } = await init.json();
-        uploadDir = path.join(__dirname, 'temp_uploads', uploadId);
+        uploadDir = path.join(testDataDir, 'temp_uploads', uploadId);
         assert.equal((await fetch(`${baseUrl}/api/upload/chunk?uploadId=${uploadId}&chunkIndex=0`, {
             method: 'POST', headers: authHeaders, body: payload
         })).status, 200, 'recent activity should initially succeed');
@@ -477,10 +486,11 @@ test('upload sessions have a hard maximum lifetime despite recent activity', asy
 test('session expiry revokes HTTP access and disconnects live sockets', async () => {
     const port = await freePort();
     const baseUrl = `http://127.0.0.1:${port}`;
+    testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-security-'));
     const server = spawn(process.execPath, ['server.js'], {
         cwd: __dirname,
         env: {
-            ...process.env, PORT: String(port), HOST: '127.0.0.1',
+            ...process.env, CHAT_DATA_DIR: testDataDir, PORT: String(port), HOST: '127.0.0.1',
             CORS_ORIGINS: 'http://allowed.example', SESSION_TTL_MS: '300'
         },
         stdio: 'ignore'

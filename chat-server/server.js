@@ -81,6 +81,7 @@ const ADMIN_AUTH_PATH = config.adminAuthPath;
 
 for (const directory of [UPLOAD_DIR, TEMP_DIR, ARCHIVE_DIR, ACCOUNT_ARCHIVE_DIR, FILE_ARCHIVE_DIR,
     STAGING_DIR, WEEKLY_ARCHIVE_DIR, MONTHLY_ARCHIVE_DIR]) {
+    require('./storage').assertNoSymlinks(directory);
     if (!fs.existsSync(directory)) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 }
 
@@ -135,7 +136,31 @@ const FILE_RETENTION_MS = durationFromEnv('FILE_RETENTION_MS', 7 * 24 * 60 * 60 
 const DM_PENDING_LIMIT = 5;
 const DM_FAILURE_TEXT = '訊息未發送：用戶未接受好友請求';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const adminCredentials = loadAdminCredentials();
+const { Storage, syncFile, calendarCutoff, safePath } = require('./storage');
+const { DurabilityGate } = require('./durability-gate');
+const storage = new Storage(DATA_DIR);
+storage.load(DB);
+require('./reconciliation').quarantineOrphans(storage, DB);
+const gate = new DurabilityGate(storage, DB);
+app.use('/api', gate.middleware());
+// Apply retained history cutoff before any restored/restarted history can be served.
+DB.messages = DB.messages.filter(message => message.timestamp >= calendarCutoff(Date.now(), storage.settings().messageRetentionMonths));
+storage.save(DB);
+const adminCredentials = storage.administrator(loadAdminCredentials());
+
+// Broadcasts, room changes and disconnects are published only after SQL commit.
+const originalEmit = io.emit.bind(io);
+io.emit = (...args) => { gate.defer(() => originalEmit(...args)); return io; };
+for (const method of ['to', 'in']) {
+    const original = io[method].bind(io);
+    io[method] = (...args) => { const operator = original(...args);
+        for (const action of ['emit','socketsJoin','socketsLeave','disconnectSockets']) {
+            const execute = operator[action].bind(operator);
+            operator[action] = (...values) => { gate.defer(() => execute(...values)); return operator; };
+        } return operator; };
+}
+process.once('SIGTERM', () => { storage.close(); process.exit(0); });
+process.once('SIGINT', () => { storage.close(); process.exit(0); });
 
 function loadAdminCredentials() {
     if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
@@ -219,12 +244,13 @@ function expireCompletedFiles(now = Date.now()) {
         fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
         let moved = false;
         try {
-            fs.renameSync(file.path, destination);
+            fs.copyFileSync(file.path, destination);
+            syncFile(destination); syncFile(path.dirname(destination));
             moved = true;
             file.expiresAt = file.createdAt + FILE_RETENTION_MS;
             const metadata = { id: file.id, originalName: file.originalName, size: file.size, mimeType: file.mimeType,
                 createdBy: file.createdBy, createdAt: file.createdAt, expiresAt: file.expiresAt,
-                archivedAt: now, source: file.path, sha256: sha256File(destination) };
+                archivedAt: now, source: path.relative(DATA_DIR, file.path), sha256: sha256File(destination) };
             fs.writeFileSync(`${destination}.json`, JSON.stringify(metadata), { mode: 0o600 });
             file.expired = true;
             file.archiveSource = destination;
@@ -232,7 +258,7 @@ function expireCompletedFiles(now = Date.now()) {
             if (moved && fs.existsSync(destination)) {
                 try {
                     fs.rmSync(`${destination}.json`, { force: true });
-                    fs.renameSync(destination, file.path);
+                    // Keep the original bytes; retry never depends on an uncommitted rename.
                 } catch {}
             }
             console.error('[FILES] Expiry archive failed; will retry');
@@ -340,9 +366,9 @@ async function runArchiveJobs(now = Date.now(), force = false) {
                     if (file?.expired) {
                         const permanent = path.join(FILE_ARCHIVE_DIR, path.basename(input.path));
                         fs.mkdirSync(FILE_ARCHIVE_DIR, { recursive: true, mode: 0o700 });
-                        if (!fs.existsSync(permanent)) fs.renameSync(input.path, permanent);
+                        if (!fs.existsSync(permanent)) { fs.copyFileSync(input.path, permanent); syncFile(permanent); syncFile(FILE_ARCHIVE_DIR); }
                         const metaPath = `${input.path}.json`;
-                        if (fs.existsSync(metaPath)) fs.renameSync(metaPath, `${permanent}.json`);
+                        if (fs.existsSync(metaPath)) { fs.copyFileSync(metaPath, `${permanent}.json`); syncFile(`${permanent}.json`); }
                         file.archivePath = permanent;
                         delete file.archiveSource;
                     }
@@ -439,11 +465,16 @@ function cleanupStaleUploads(now = Date.now()) {
 
 // Upload sessions are memory-only, so temp data left by a restart is not resumable.
 cleanupStaleUploads();
-const uploadCleanupTimer = setInterval(cleanupStaleUploads, UPLOAD_CLEANUP_INTERVAL_MS);
+const background = work => { if (gate.busy) return; return gate.run(work).catch(() => console.error('[STORAGE] Background operation failed; retained for retry')); };
+const uploadCleanupTimer = setInterval(() => background(cleanupStaleUploads), UPLOAD_CLEANUP_INTERVAL_MS);
 uploadCleanupTimer.unref?.();
-runLifecycle();
-const lifecycleTimer = setInterval(() => { runLifecycle(); }, LIFECYCLE_INTERVAL_MS);
+background(() => runLifecycle());
+const lifecycleTimer = setInterval(() => background(() => runLifecycle()), LIFECYCLE_INTERVAL_MS);
 lifecycleTimer.unref?.();
+
+const maintenance = require('./maintenance');
+const maintenanceTimer = setInterval(() => gate.exclusive(() => maintenance.runDue(storage, DB)).catch(() => console.error('[STORAGE] Maintenance unavailable')), 60_000);
+maintenanceTimer.unref?.();
 
 // --- API Endpoints ---
 
@@ -503,7 +534,7 @@ app.post('/api/login', createRateLimiter({
         const sessionExpiryTimer = setTimeout(() => {
             delete DB.sessions[token];
             for (const socket of io.sockets.sockets.values()) {
-                if (socket.authToken === token) socket.disconnect(true);
+                if (socket.authToken === token) gate.defer(() => socket.disconnect(true));
             }
         }, EXPIRY_MS);
         sessionExpiryTimer.unref?.();
@@ -537,6 +568,15 @@ app.post('/api/admin/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 1
 
 app.use('/api/admin', requireAdmin);
 
+app.get('/api/admin/storage', (req, res) => { res.set('Cache-Control','no-store').json(storage.view()); });
+app.post('/api/admin/storage', (req, res) => {
+    try { res.json(storage.updateSettings(req.body, req.adminUser)); }
+    catch (error) {
+        if (error.code?.startsWith('SQLITE')) return res.status(503).json({error: 'Settings could not be saved. Check storage and retry.'});
+        res.status(error.status || 400).json({error: error.message});
+    }
+});
+
 app.post('/api/admin/logout', (req, res) => {
     delete DB.adminSessions[bearer(req)];
     res.status(204).end();
@@ -567,13 +607,7 @@ app.get('/api/admin/invites/:id/code', (req, res) => {
 });
 
 app.get('/api/admin/accounts', (req, res) => {
-    const archived = new Map(Object.values(DB.archivedUsers).map(entry => [entry.user.userId, entry]));
-    for (const name of fs.readdirSync(ACCOUNT_ARCHIVE_DIR).filter(item => item.endsWith('.json'))) {
-        try {
-            const entry = JSON.parse(fs.readFileSync(path.join(ACCOUNT_ARCHIVE_DIR, name), 'utf8'));
-            if (!findUserById(entry.user.userId)) archived.set(entry.user.userId, entry);
-        } catch {}
-    }
+    const archived = new Map([...Object.values(DB.archivedUsers), ...Object.values(DB.pendingAccountArchives)].map(entry => [entry.user.userId, entry]));
     res.json({ archived: [...archived.values()].filter(entry => !findUserById(entry.user.userId)).map(entry => ({ userId: entry.user.userId, username: entry.user.username, deletedAt: entry.deletedAt, reason: entry.reason })) });
 });
 
@@ -591,6 +625,7 @@ app.get('/api/admin/archives', (req, res) => {
 });
 
 app.post('/api/admin/archives/run', async (req, res) => {
+    const releaseWriter = gate.hold();
     try {
         const force = { weekly: req.body?.forceWeekly === true, monthly: req.body?.forceMonthly === true };
         const pending = archiveRunPromise;
@@ -599,7 +634,7 @@ app.post('/api/admin/archives/run', async (req, res) => {
         res.json({ success: true });
     } catch {
         res.status(500).json({ error: 'Archive run failed; sources were retained for retry' });
-    }
+    } finally { releaseWriter(); }
 });
 
 app.get('/api/admin/archives/:tier/:name', (req, res) => {
@@ -637,7 +672,7 @@ app.post('/api/logout', (req, res) => {
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
     delete DB.sessions[token];
     for (const socket of io.sockets.sockets.values()) {
-        if (socket.authToken === token) socket.disconnect(true);
+        if (socket.authToken === token) gate.defer(() => socket.disconnect(true));
     }
     res.status(204).end();
 });
@@ -687,7 +722,7 @@ function deleteAccount(userId, reason = 'manual') {
         if (session.userId === userId) delete DB.sessions[token];
     }
     for (const socket of io.sockets.sockets.values()) {
-        if (socket.userId === userId) socket.disconnect(true);
+        if (socket.userId === userId) gate.defer(() => socket.disconnect(true));
     }
     for (const [code, invite] of Object.entries(DB.invites)) {
         if (invite.createdBy !== userId) continue;
@@ -697,24 +732,25 @@ function deleteAccount(userId, reason = 'manual') {
     for (const key of Object.keys(entry.relations || {})) delete DB.dmRelations[key];
     DB.pendingAccountArchives[userId] = entry;
 
-    const archivePath = path.join(ACCOUNT_ARCHIVE_DIR, `${userId}.json`);
-    const tempArchivePath = `${archivePath}.tmp-${crypto.randomBytes(6).toString('hex')}`;
-    fs.writeFileSync(tempArchivePath, JSON.stringify(entry), { mode: 0o600 });
-    fs.renameSync(tempArchivePath, archivePath);
-    DB.archivedUsers[userId] = entry;
-    delete DB.pendingAccountArchives[userId];
-    if (DB.users[user.username]?.userId === userId) delete DB.users[user.username];
+    try {
+        const archivePath = safePath(DATA_DIR, `archive/accounts/${userId}.json`);
+        const tempArchivePath = `${archivePath}.tmp-${crypto.randomBytes(6).toString('hex')}`;
+        fs.writeFileSync(tempArchivePath, JSON.stringify(entry), { mode: 0o600 }); syncFile(tempArchivePath);
+        fs.renameSync(tempArchivePath, archivePath); syncFile(ACCOUNT_ARCHIVE_DIR);
+        DB.archivedUsers[userId] = entry;
+        delete DB.pendingAccountArchives[userId];
+        if (DB.users[user.username]?.userId === userId) delete DB.users[user.username];
+    } catch { console.error('[ACCOUNT] Archive mirror pending; durable tombstone retained for retry'); }
     return true;
 }
 
 function restoreAccount(userId) {
-    let entry = DB.archivedUsers[userId];
-    if (!entry) {
-        try { entry = JSON.parse(fs.readFileSync(path.join(ACCOUNT_ARCHIVE_DIR, `${userId}.json`), 'utf8')); }
-        catch { return { error: 'Archived account not found', status: 404 }; }
-    }
+    const entry = DB.archivedUsers[userId] || DB.pendingAccountArchives[userId];
+    if (!entry) return { error: 'Archived account not found', status: 404 };
     if (DB.users[entry.user.username]) return { error: 'Username is already in use', status: 409 };
     const user = { ...entry.user, lastActivityAt: Date.now() };
+    delete user.deletedAt;
+    if (DB.users[user.username]?.deletedAt) delete DB.users[user.username];
     DB.users[user.username] = user;
     DB.archivedUsers[userId] = entry;
     for (const groupId of entry.groupIds || []) {
@@ -722,7 +758,7 @@ function restoreAccount(userId) {
         if (group && !group.members.includes(userId)) group.members.push(userId);
     }
     Object.assign(DB.dmRelations, entry.relations || {});
-    delete DB.archivedUsers[userId];
+    delete DB.archivedUsers[userId]; delete DB.pendingAccountArchives[userId];
     return { userId, username: user.username };
 }
 
@@ -929,7 +965,7 @@ app.post('/api/upload/init', (req, res) => {
     }
 
     // De-duplication check
-    const existingFile = Object.values(DB.files).find(f => !f.expired && f.hash === hash && f.size === size);
+    const existingFile = Object.values(DB.files).find(f => !f.missing && !f.expired && f.hash === hash && f.size === size);
     if (existingFile && userCanAccessFile(userId, existingFile.id)) {
         console.log('[UPLOAD] Deduplication match');
         return res.json({ fileId: existingFile.id, exists: true });
@@ -995,7 +1031,9 @@ app.post('/api/upload/chunk', (req, res) => {
     flush(callback) {
         callback(chunkBytes === expectedBytes ? undefined : new Error('Chunk size does not match expected size'));
     }});
+    const releaseWriter = gate.hold();
     pipeline(req, limiter, writeStream, (err) => {
+      try {
         uploadSession.chunksWriting.delete(index);
         // Cleanup must never make an in-flight request appear successful after
         // its upload session has disappeared (for example after shutdown logic).
@@ -1011,6 +1049,7 @@ app.post('/api/upload/chunk', (req, res) => {
         uploadSession.chunksReceived.push(index);
         uploadSession.lastActivityAt = Date.now();
         res.json({ success: true });
+      } finally { releaseWriter(); }
     });
 });
 
@@ -1043,13 +1082,14 @@ app.post('/api/upload/complete', async (req, res) => {
         if (totalBytes !== session.totalSize || digest.digest('hex') !== session.hash.toLowerCase()) {
             throw new Error('Upload size or checksum mismatch');
         }
-        fs.writeFileSync(finalPath, Buffer.concat(chunks, totalBytes), { flag: 'wx' });
+        fs.writeFileSync(finalPath, Buffer.concat(chunks, totalBytes), { flag: 'wx', mode: 0o600 });
+        syncFile(finalPath); syncFile(UPLOAD_DIR);
         DB.files[fileId] = {
             id: fileId, hash: session.hash, originalName: session.originalName,
             size: totalBytes, mimeType: session.mimeType, path: finalPath,
             createdBy: session.userId, createdAt: Date.now(), expiresAt: Date.now() + FILE_RETENTION_MS
         };
-        fs.rmSync(session.tempDir, { recursive: true, force: true });
+        gate.defer(() => { try { fs.rmSync(session.tempDir, { recursive: true, force: true }); } catch {} });
         delete DB.uploads[uploadId];
         res.json({ fileId, success: true });
     } catch (err) {
@@ -1085,8 +1125,12 @@ app.get('/api/files/:fileId', (req, res) => {
 
     if (file.expired || Date.now() >= file.expiresAt) return res.status(410).json({ error: 'File expired' });
 
-    if (!fs.existsSync(file.path)) {
-        return res.status(404).json({ error: "Physical file missing" });
+    if (file.missing) return res.status(410).json({error: 'File unavailable'});
+    try { safePath(DATA_DIR, path.relative(DATA_DIR, file.path)); if (!fs.lstatSync(file.path).isFile()) throw new Error('Not a regular file'); }
+    catch (error) {
+        if (error.code !== 'ENOENT') return res.status(503).json({error:'File temporarily unavailable'});
+        file.missing = true; file.missingAt = Date.now();
+        return res.status(410).json({error:'Physical file missing'});
     }
 
     DOWNLOADS_IN_PROGRESS.add(fileId);
@@ -1140,7 +1184,8 @@ app.get('/api/messages', (req, res) => {
         if (m.fileId && DB.files[m.fileId]) {
             return {
                 ...m,
-                fileName: (DB.files[m.fileId].expired || Date.now() >= DB.files[m.fileId].expiresAt) ? '已過期' : DB.files[m.fileId].originalName,
+                fileMissing: !!DB.files[m.fileId].missing,
+                fileName: DB.files[m.fileId].missing ? '已失效' : (DB.files[m.fileId].expired || Date.now() >= DB.files[m.fileId].expiresAt) ? '已過期' : DB.files[m.fileId].originalName,
                 fileSize: DB.files[m.fileId].size,
                 fileExpired: DB.files[m.fileId].expired || Date.now() >= DB.files[m.fileId].expiresAt
             };
@@ -1154,6 +1199,8 @@ app.get('/api/messages', (req, res) => {
 
 // --- Socket.io ---
 io.use((socket, next) => {
+  gate.run(() => {
+    const proceed = next; next = error => gate.defer(() => proceed(error));
     const origin = socket.handshake.headers.origin;
     if (origin && !allowedOrigins.has(origin)) return next(new Error('Origin not allowed'));
     const token = socket.handshake.auth && socket.handshake.auth.token;
@@ -1168,6 +1215,7 @@ io.use((socket, next) => {
     socket.userId = session.userId;
     socket.authToken = token;
     next();
+  }).catch(() => next(new Error('Storage unavailable')));
 });
 
 io.on('connection', (socket) => {
@@ -1180,7 +1228,8 @@ io.on('connection', (socket) => {
     socket.messageRate = { count: 0, resetAt: Date.now() + 60_000 };
 
     socket.on('message:send', (msg, acknowledge) => {
-        const ack = typeof acknowledge === 'function' ? acknowledge : () => {};
+      gate.run(() => {
+        const ack = value => gate.defer(() => { if (typeof acknowledge === 'function') acknowledge(value); });
         const activeSession = DB.sessions[socket.authToken];
         if (!activeSession || activeSession.expiresAt <= Date.now()) {
             socket.disconnect(true);
@@ -1201,7 +1250,7 @@ io.on('connection', (socket) => {
         if (msg.targetType === 'group' && !DB.groups.some(g => g.id === msg.targetId && g.members.includes(socket.userId))) { ack({ ok: false, error: 'Group membership required' }); return; }
         if (msg.targetType === 'private' && msg.targetId === socket.userId) { ack({ ok: false, error: 'Cannot message yourself' }); return; }
         if (msg.targetType === 'private' && !findActiveUserById(msg.targetId)) { ack({ ok: false, error: 'Recipient account is unavailable' }); return; }
-        if (msg.fileId && (!DB.files[msg.fileId] || DB.files[msg.fileId].expired || Date.now() >= DB.files[msg.fileId].expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
+        if (msg.fileId && (!DB.files[msg.fileId] || DB.files[msg.fileId].missing || DB.files[msg.fileId].expired || Date.now() >= DB.files[msg.fileId].expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
         const fullMsg = {
             senderId: socket.userId,
             targetId: msg.targetId,
@@ -1254,6 +1303,7 @@ io.on('connection', (socket) => {
             io.to(`user:${msg.targetId}`).emit('message:new', fullMsg);
         }
         ack({ ok: true, messageId: fullMsg.id, pending: relation?.status === 'pending' && !isFirstRequestMessage });
+      }).catch(() => { if (typeof acknowledge === 'function') acknowledge({ok:false,error:'Storage unavailable; message not acknowledged'}); });
     });
 
     socket.on('disconnect', () => {

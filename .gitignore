@@ -4,3 +4,11 @@ dist/
 build/
 .DS_Store
 *.log
+
+# Portable runtime state and recovery material
+data/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.writer-lock/

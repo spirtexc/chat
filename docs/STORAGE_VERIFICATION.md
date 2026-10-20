@@ -1,0 +1,63 @@
+# Storage implementation verification
+
+Snapshot: 2026-10-20. Local source only; no live restart, data migration, deletion, ingress change, push or deployment. Owner/independent acceptance is pending. Synthetic test credentials only; no real administrator password was used.
+
+## Executed checks
+
+| Command / scope | Actual result |
+| --- | --- |
+| `node --test --test-concurrency=1 chat-server/*.test.js` | 39 total: **37 actual passes**, zero non-TODO failures, **2 existing executing failing authorization TODOs**, 29.68s |
+| `node --test --test-concurrency=1 chat-server/persistence.test.js chat-server/storage.test.js` | 16/16 pass (5 integration, 11 storage scenarios) |
+| `node --test tests/*.test.js` in `chat-ui/` | 8/8 pass |
+| `npx eslint src/components/StorageSettings.jsx src/components/Admin.jsx src/components/MessageBubble.jsx` in `chat-ui/` | Pass |
+| `npm run build` in `chat-ui/` | Pass, Vite 7.3.7, 71 modules |
+| `npm run lint` in `chat-ui/` | **Fails: 274 existing whole-tree errors**; changed components pass the scoped command above. Existing ChatWindow/Sidebar unused-variable errors and other non-task files were preserved |
+| `npm ci --prefix /tmp/chat-storage-clean-install` using copied backend package/lock, then instantiate SQLite | Pass on Node 24.21.0, Linux aarch64; native binding reports SQLite 3.50.4. Install reported zero vulnerabilities and an install-script-policy warning; binding creation/query actually executed successfully |
+| `node --check` on server, storage, gate, maintenance, reconciliation and new test files | Pass |
+| Task-scoped `git diff --check` | Pass; unrelated dirty files were not reformatted |
+
+The full-suite exit code is not an authorization sign-off: Node's TODO semantics permit exit 0 while these assertions fail:
+
+1. Queued/rejected DM attachment downloads return 200 instead of required 403.
+2. An established inactive socket can refresh activity before inactivity rejection and returns `ok: true`.
+
+Neither pre-existing defect is repaired or counted as a pass by this work. The uncommitted baseline `authorization.test.js` supplies those reproductions; it is intentionally not absorbed into the storage commit.
+
+## Coverage actually exercised
+
+- API-created users, groups/membership, messages, accepted DM state, file metadata and attachment bytes survive SIGKILL/restart. Old user/admin tokens return 401; stored accounts can log in again with the same IDs.
+- Backend-confirmed ENOENT becomes persisted `missing` and appears in loaded history after another crash/restart.
+- Attached DELETE/FULL transaction killed after both database writes but before COMMIT recovers the pre-transaction identity and chat states together.
+- Injected SQL failures during invitation redemption, message send, account deletion and completed-file metadata produce no success acknowledgement/half durable state. No buffered `message:new` escapes a failed send. File chunks remain recoverable after completion commit failure.
+- Durable account tombstone/pending archive retry survives SIGKILL; no account access is restored. A failed JSON mirror is retried after restart.
+- Aborting a raw chunk request drains/rolls back that operation, then later authenticated HTTP/group writes still succeed. A partial upload cannot be completed successfully.
+- SQL query-only failure restores cache, and policy audit-trigger failure atomically leaves old revision/values intact. Revision conflicts, wrong types/bounds, unknown fields and malicious destinations fail. Anonymous and ordinary-user GET/POST policy requests return 401.
+- Snapshot contains both databases and file hashes, restores into a different root, retains settings, restores no sessions, and preserves authoritative records/bytes. Tampered bytes, symlink roots/ancestors, nonempty overwrite, incomplete/corrupt/future/generation-mismatched database pairs fail without replacing originals.
+- UTC March-end/leap-year calendar subtraction clamps correctly. Policy save does not purge. Due cleanup and its outcome commit together; injected cleanup failure preserves message rows. Cleanup does not remove attachment bytes.
+- Backup failure leaves previous points intact. Retention with count 1 actually retains only the newly verified point, never zero. Backup rejects an open write transaction. Concurrent application writers wait for the gate.
+- Unreferenced completed bytes move to quarantine with checksum/source report; referenced files remain untouched; retry is idempotent. Temp cleanup still protects active slow writers.
+
+## Isolation and correction notes
+
+All final backend runs use disposable OS-temp roots. On the initial run, legacy `security.test.js` lacked `CHAT_DATA_DIR` and wrote synthetic data into the **new source default** `data/`, not the running old preview's `chat-server/` root. Its path assumptions also became invalid. The test harness was corrected to create/clean independent temp roots before final verification. Initial synthetic artifacts were provenance-checked and moved to `/tmp/chat-storage-initial-synthetic-preserved/`, not used as an activation database. The existing running server PID 259936/cwd was read-only inspected and was not stopped or reconfigured; it uses the old default. Never use an accidental test root for cutover.
+
+An initial writer-gate regression queued periodic cleanup jobs behind a slow upload, allowing post-chunk expiry before completion. Fixed by coalescing/skipping periodic work while the writer is busy; the slow-upload test now passes in focused and full runs. Premature HTTP close now holds asynchronous writers through their completion callback before rollback/release, rather than failing the entire service on an ordinary disconnect.
+
+## Explicitly untested / not completed by implementation lane
+
+- Independent stronger security/data review and Luna ordinary UI/browser acceptance (parent owns these). No browser interaction, responsive-layout inspection or screenshot evidence is claimed for this new section.
+- Existing live-memory export, old-process debugger attachment, cutover/import, production activation and any live maintenance execution. The old process has no supported coherent exporter; [cutover plan](STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan) requires separately reviewed export or explicit loss acceptance before stopping it.
+- Physical disk-full, power-loss, filesystem fault, destination-device/OS and off-host recovery drills. SQL abort/query-only/SIGKILL tests are evidence for their actual injected conditions, not these unexecuted conditions.
+- A natural seven-day timer run, real user policy configuration and backup retention of real private data. Due-job execution is tested with explicit isolated timestamps.
+- Forward schema migrations beyond initial v1, high-volume/multi-instance/network-filesystem behavior, credential rotation, at-rest encryption and automatic purge of attachment/archive/quarantine bytes.
+
+## Review entry points
+
+- `chat-server/storage.js`: domains, pair/generation checks, paths, entity diffs, policy/audit.
+- `chat-server/durability-gate.js`: serialized writes, rollback, post-commit delivery, aborted async holds.
+- `chat-server/maintenance.js`: quiescent complete backup, validation, retention, new-root restore and scheduler.
+- `chat-server/reconciliation.js`: non-destructive orphan handling.
+- `chat-server/server.js`: integration, file missing status, archive source preservation and durable account snapshots.
+- `chat-ui/src/components/StorageSettings.jsx`: editable policy, honest setup/outcomes, errors/revisions and no immediate purge.
+
+See [storage contract](STORAGE_DESIGN.md), [Admin guide](ADMIN_UI.md) and [operations](OPERATIONS.md).

@@ -17,6 +17,12 @@ Success notices disappear after five seconds and are cleared when navigating; de
 
 The console uses responsive navigation and a scrollable workspace to accommodate the global chat UI's fixed-height layout. Lists have loading, empty, failure and action-feedback states. Unavailable features are visibly marked rather than populated with simulated records.
 
+## Storage and maintenance settings
+
+Local source adds a separate administrator-only section, backed by `GET`/`POST /api/admin/storage`. It shows effective versus unsaved policy, setup-required destination/retention, revision/actor/time, due times and actual recorded outcomes. Backups start unconfigured; backup/cleanup cadence is seven days, message retention one UTC calendar month. Save is atomic and revisioned, preserves edits on failure and does not immediately purge, restart or restore. Reload refreshes policy/status and discards drafts. Administrator/user restart logout is fixed.
+
+The page explains count-based backup retention, constrained relative destination, UTC month-end cutoff, next-cycle cleanup and same-disk recovery limits. Restore remains an operator-only validated-new-root workflow. The existing preview is not activated; independent browser acceptance remains pending. See [storage design](STORAGE_DESIGN.md#admin-storage-and-maintenance-settings).
+
 ## Existing API boundary
 
 The UI reuses `POST /api/admin/login`, `POST /api/admin/logout`, `GET /api/admin/accounts`, `POST /api/admin/accounts/:userId/restore`, `POST /api/admin/invites`, `GET /api/admin/invites`, `GET /api/admin/invites/:id/code`, `GET /api/admin/archives`, `POST /api/admin/archives/run` and `GET /api/admin/archives/:tier/:name`. The invitation inventory route is admin-only; no OpenClaw credentials are introduced. Contracts remain in [API](API.md).

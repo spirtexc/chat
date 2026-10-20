@@ -28,9 +28,9 @@ export default function MessageBubble({ message, isOwn, senderName }) {
             <div className="file-attachment">
               <div className="file-icon">📄</div>
               <div className="file-details">
-                <div className="file-name">{message.fileExpired ? '已過期' : (message.fileName || "Unknown File")}</div>
+                <div className="file-name">{message.fileMissing ? '已失效' : message.fileExpired ? '已過期' : (message.fileName || "Unknown File")}</div>
                 <div className="file-size">{message.fileSize ? (message.fileSize / 1024).toFixed(1) + ' KB' : ''}</div>
-                {!message.fileExpired && <a
+                {!message.fileMissing && !message.fileExpired && <a
                   href={`/api/files/${message.fileId}`}
                   download
                   className="download-link"

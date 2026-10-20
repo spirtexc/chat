@@ -12,7 +12,7 @@ This work changes local source only. No running service, Tailscale mapping, fire
 | Credentials | External `ADMIN_AUTH_PATH` hash file or paired `ADMIN_USERNAME`/`ADMIN_PASSWORD`; no baked-in credential. Existing default hash file remains supported. Missing credentials disable admin login. Partial environment overrides fail startup. |
 | Errors / logs | Generic HTTP errors, login errors without exception messages; routine logs omit conversation/user/socket/upload IDs. File-stream errors return generic failure or close an already-started response. New error logs are created mode 0600; existing file permissions are not changed. No exception stack/body/token logging added. |
 | Monitoring | Liveness endpoint and one-shot probe provided; existing 30-minute error watch covers only unhandled request errors. No new scheduling/delivery configured. |
-| Backup / restore | Disk salvage procedure below; complete recovery remains blocked on volatile storage and pending owner decisions. Lifecycle archive bundles are not full backups. |
+| Backup / restore | Local dual-SQLite snapshot/restore is isolated-tested; live cutover/export and independent review remain pending. Lifecycle archive bundles are not full backups. |
 
 ## Configuration and secrets
 
@@ -25,7 +25,7 @@ node --env-file=/absolute/private/chat-server.env server.js
 
 Do not run this command against the existing service as part of review: restarting destroys current in-memory data. Keep private config/hash files outside the checkout, owner-readable only (0600), in a 0700 parent. Keep a separate protected copy of the hash/config and required recovery instructions. Prefer the hash file over plaintext environment credentials; never put passwords into shell history, Vite variables, source, screenshots, or incident reports. The app has no signing-secret variable: tokens are random and server-memory backed.
 
-Before any separately authorized restart using the existing Tailnet URL, explicitly include its exact HTTPS origin, including `:8443`, in `CORS_ORIGINS` along with any required loopback development origins. Removing the previous machine-specific default does not affect the running process until restart. Never use `*`. Vite's existing allowed hostname remains as configured; it is not an authorization boundary. `CHAT_DATA_DIR` changes filesystem paths only, not persistence of live records. It does not relocate the default admin hash or error log; use `ADMIN_AUTH_PATH` for the hash. Error-watch paths remain as documented in its own guide.
+Before any separately authorized restart using the existing Tailnet URL, explicitly include its exact HTTPS origin, including `:8443`, in `CORS_ORIGINS` along with any required loopback development origins. Removing the previous machine-specific default does not affect the running process until restart. Never use `*`. Vite's existing allowed hostname remains as configured; it is not an authorization boundary. `CHAT_DATA_DIR` selects the durable root in local source; it cannot import memory from the existing old process. It does not relocate the default admin hash or error log; use `ADMIN_AUTH_PATH` for the hash. Error-watch paths remain as documented in its own guide.
 
 ## HTTPS/WSS verification before a later authorized service change
 
@@ -54,7 +54,7 @@ No log rotation is installed. Keep existing logs owner-readable, monitor growth,
 
 ## Filesystem salvage and recovery limits
 
-Users, messages, groups, invitations, sessions, DM relations, file metadata and active uploads exist only in process memory. **There is no supported complete backup or database restore today.** Stopping the app to take a copy destroys those records. Copying live filesystem artifacts is not an application-consistent backup; neither heap dumps nor lifecycle archives are substitutes. Zero-data-loss restart/recovery cannot be claimed.
+For the existing old preview only: users, messages, groups, invitations, sessions, DM relations, file metadata and active uploads exist only in process memory. Local source now has complete SQLite snapshot/restore, but it does not export the old running process. Stopping the app to take a copy destroys those records. Copying live filesystem artifacts is not an application-consistent backup; neither heap dumps nor lifecycle archives are substitutes. Zero-data-loss restart/recovery cannot be claimed.
 
 For best-effort disk salvage only, after accepting restart loss in a separate authorized maintenance window:
 
@@ -64,7 +64,7 @@ For best-effort disk salvage only, after accepting restart loss in a separate au
 4. Rehearse only into a **new empty isolated root**, with no active ingress or production paths. Verify checksums and archive manifests first; validate tar member paths before extraction and never extract untrusted archives into the application root. Test account/archive admin access with disposable credentials/data. Existing admin account-restore APIs restore account snapshots only, not the whole chat database.
 5. Do not point a running app at copied uploads expecting metadata reconstruction: it does not exist. Sessions must be treated as lost; reauthentication cannot recreate lost users/messages/groups. Record partial salvage as partial, never as a successful complete restore.
 
-A complete backup/restore implementation and drill belong to [durable storage](STORAGE_DESIGN.md), awaiting retention and session-restart decisions. Browser/session hardening also remains pending. This card cannot sign off operational readiness until those dependencies and live ingress/monitoring validation are resolved.
+A complete local backup/restore implementation and disposable drill are recorded in [durable storage](STORAGE_DESIGN.md); live cutover, independent review and off-host operations remain separate. Browser/session hardening also remains pending. This card cannot sign off operational readiness until those dependencies and live ingress/monitoring validation are resolved.
 
 ## Verification performed
 

@@ -14,7 +14,7 @@ function readConfig(env = process.env) {
         if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) throw new Error('CORS_ORIGINS requires exact HTTP(S) origins');
     }
     if (Boolean(env.ADMIN_USERNAME) !== Boolean(env.ADMIN_PASSWORD)) throw new Error('Set both administrator environment credentials or neither');
-    const dataDir = path.resolve(env.CHAT_DATA_DIR || __dirname);
+    const dataDir = path.resolve(env.CHAT_DATA_DIR || path.join(__dirname, '..', 'data'));
     return { host, port, origins, dataDir, adminAuthPath: path.resolve(env.ADMIN_AUTH_PATH || path.join(__dirname, 'admin-auth.json')) };
 }
 module.exports = { readConfig };

@@ -1,6 +1,6 @@
 # Security status
 
-This remains a prototype and is **not ready for public hosting**. The current implementation stores application data in memory and has not had a full security review. Configure `CORS_ORIGINS` for exact frontend origins; defaults are local Vite origins only.
+This remains a prototype and is **not ready for public hosting**. Local source now uses dual SQLite; the existing preview remains memory-only pending controlled cutover. Independent data/security review remains pending. Configure `CORS_ORIGINS` for exact frontend origins; defaults are local Vite origins only.
 
 ## Findings and progress
 
@@ -39,7 +39,7 @@ These items remain open. Do not expose the app publicly until the applicable ite
   - Verify: altered/missing/duplicate/oversized chunks fail without publishing a file; valid upload/download round-trips with matching size/hash; abandoned uploads are cleaned.
 - [ ] **Choose session storage and browser token handling.** Current sessions are in server memory and the browser uses `localStorage`; define restart behavior, revocation, and XSS exposure tradeoffs. Prefer an HttpOnly Secure SameSite cookie if the deployment model supports it, with CSRF protections as needed.
   - Verify: logout/revocation invalidates HTTP and established socket sessions; expiry is enforced; restart behavior matches the chosen design; browser storage matches the security decision.
-- [ ] **Replace volatile application storage** with durable storage and define migrations, backup/restore, retention, and uploaded-file cleanup.
+- [ ] **Activate reviewed durable application storage** with durable storage and define migrations, backup/restore, retention, and uploaded-file cleanup.
   - Verify: restart preserves expected users/messages/groups/files; backup restore is exercised; orphaned file/temp cleanup is checked.
 
 - [x] **Implement requested account, DM-request, file-expiry, and archive policies.** See [Product](PRODUCT.md) and [API](API.md) for the current contracts. Archive bundles are filesystem artifacts, not a replacement for persistent application storage.
@@ -72,8 +72,12 @@ Last checked: 2026-10-18.
 
 ## Administrative invitation inventory
 
-`GET /api/admin/invites` uses the existing administrator bearer boundary, returns `Cache-Control: no-store`, and exposes only masked token prefixes/suffixes with generator/timestamps/status. The inventory itself never returns full tokens. `GET /api/admin/invites/:id/code` returns one full original code on explicit administrator copy, including unusable codes, under the same admin/network boundary and with `Cache-Control: no-store`. The UI writes the token to the clipboard without rendering or retaining it in inventory state. Creation/ordinary-user active-code flows still return full codes. The additional history is process-memory only; it is not durable audit storage.
+`GET /api/admin/invites` uses the existing administrator bearer boundary, returns `Cache-Control: no-store`, and exposes only masked token prefixes/suffixes with generator/timestamps/status. The inventory itself never returns full tokens. `GET /api/admin/invites/:id/code` returns one full original code on explicit administrator copy, including unusable codes, under the same admin/network boundary and with `Cache-Control: no-store`. The UI writes the token to the clipboard without rendering or retaining it in inventory state. Creation/ordinary-user active-code flows still return full codes. History persists in identity SQLite in the local source; storage policy changes have a separate revision audit.
 
 ## Stale-session frontend recovery
 
-The user chat shell now requires a successful initial server token check rather than trusting `chat_session_v1` alone. Protected core-user API `401`, socket authentication rejection and local TTL invalidate only the matching current token, clear cached chat state and return to Login. Delayed old-token failures do not log out a newer login. Initial verification failures leave chat hidden and offer Retry; ordinary network/non-auth errors do not revoke login. This does not change the existing server authorization boundary, localStorage token threat model, or memory-only restart behavior.
+The user chat shell now requires a successful initial server token check rather than trusting `chat_session_v1` alone. Protected core-user API `401`, socket authentication rejection and local TTL invalidate only the matching current token, clear cached chat state and return to Login. Delayed old-token failures do not log out a newer login. Initial verification failures leave chat hidden and offer Retry; ordinary network/non-auth errors do not revoke login. This does not change the existing server authorization boundary, localStorage token threat model, or the fixed session-logout-on-restart policy.
+
+## Durable local implementation boundary
+
+Dual SQLite and full snapshot/restore are implemented and isolated-tested, not active on the old preview. DELETE/FULL attached commits serialize with filesystem maintenance; settings require administrator authentication and atomic audit/revision validation. Corruption, missing database halves, unknown schemas and pair/generation mismatches fail closed. Backups include password hashes, invitation codes and retained message/file data; protect them as private. Destination is project-contained, not arbitrary filesystem access. There is no at-rest encryption or multi-instance guarantee. Aborted async HTTP writers keep their gate hold until work settles, then roll back without leaking cache mutations into later writes. See [storage design](STORAGE_DESIGN.md) and [executed evidence](STORAGE_VERIFICATION.md). Existing two authorization TODO defects are not repaired or counted as passing by this work.

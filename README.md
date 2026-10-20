@@ -1,10 +1,10 @@
 # Temporary Chat
 
-A prototype chat application with a React/Vite browser UI and a Node.js/Express + Socket.IO server. New accounts require an invitation; existing users can create up to two active invites. Private conversations use message requests, completed files expire after seven days, inactive accounts are archived/deactivated, and a separate administrator console is available at `/admin`. Most application records and sessions are still memory-only, and important security/deployment work remains. It is **not safe for sensitive chats or public deployment**; see [Security and deployment](docs/SECURITY.md).
+A prototype chat application with a React/Vite browser UI and a Node.js/Express + Socket.IO server. New accounts require an invitation; existing users can create up to two active invites. Private conversations use message requests, completed files expire after seven days, inactive accounts are archived/deactivated, and a separate administrator console is available at `/admin`. Local source now persists identity and chat data in separate SQLite files; sessions remain memory-only. This storage implementation is not activated on the existing preview, and important security/deployment work remains. It is **not safe for sensitive chats or public deployment**; see [Security and deployment](docs/SECURITY.md).
 
 ## Run locally
 
-Requirements: Node.js and npm. Open two terminals from this directory.
+Requirements: Node.js 20+ supported by better-sqlite3 12.4.1, npm, and native-addon support (verified here on Node 24.21.0/Linux ARM64). Do not restart the existing preview for setup; read the [cutover boundary](docs/STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan) first. Open two terminals from this directory.
 
 ```sh
 cd chat-server
@@ -18,9 +18,9 @@ npm ci
 npm run dev
 ```
 
-Open the Vite URL shown in the UI terminal (normally `http://localhost:5173`). Vite proxies `/api` and `/socket.io` to the server at `127.0.0.1:3000`. The server stores users, groups, messages, sessions, and upload metadata in memory; restarting it clears those records and invalidates sessions. Uploaded bytes are written under `chat-server/uploads/`.
+Open the Vite URL shown in the UI terminal (normally `http://localhost:5173`). Vite proxies `/api` and `/socket.io` to the server at `127.0.0.1:3000`. New isolated instances persist accounts, invitations, groups, messages and file metadata in project-contained `data/identity.sqlite` and `data/chat.sqlite`. Restart invalidates user/admin sessions and interrupted uploads, not retained records. Uploaded bytes are under `data/uploads/`; `CHAT_DATA_DIR` overrides the root.
 
-New users need a one-use invitation code at sign-in/registration. The first administrator credential is provisioned locally in the ignored `chat-server/admin-auth.json` file as a salted password hash. Open `/admin` for invite generation, archived-account restoration, and archive downloads. In the current setup both Vite and the server bind to loopback; the existing Tailscale Serve mapping exposes the UI only to the Tailnet. The admin page additionally requires the administrator credential. See [Operations](docs/OPERATIONS.md) for lifecycle and access details.
+New users need a one-use invitation code at sign-in/registration. The first administrator credential is provisioned locally in the ignored `chat-server/admin-auth.json` file as a salted password hash. Open `/admin` for invite generation, archived-account restoration, archive downloads, and Storage & maintenance policy setup. Backup destination/retention start unset; choose them in Admin. In the current setup both Vite and the server bind to loopback; the existing Tailscale Serve mapping exposes the UI only to the Tailnet. The admin page additionally requires the administrator credential. See [Operations](docs/OPERATIONS.md) for lifecycle and access details.
 
 The UI package has `npm run lint` and `npm run build`. The server package has a focused security integration suite via `npm test`. See [Security and deployment](docs/SECURITY.md) for known limitations and [Operations](docs/OPERATIONS.md) for the current Tailscale setup and its limits.
 
@@ -32,6 +32,7 @@ You can ask an agent for a feature in plain language—no need to choose files o
 
 - [Product behavior and implementation status](docs/PRODUCT.md)
 - [Architecture and data flow](docs/ARCHITECTURE.md)
+- [Durable storage, backup/restore and controlled cutover](docs/STORAGE_DESIGN.md)
 - [HTTP and Socket.IO interface](docs/API.md)
 - [Security and deployment constraints](docs/SECURITY.md)
 - [Local operations and troubleshooting](docs/OPERATIONS.md)
