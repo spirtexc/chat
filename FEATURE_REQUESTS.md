@@ -14,7 +14,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Preflight:** Official SFTPGo external-auth hook and REST connection/user APIs; Community v2.7.6, AGPL-3.0-only. External auth alone cannot disconnect existing sessions, so a managed supervisor/control lease is required. No custom SFTP protocol or paid service.
 
 - **Verification:** Real SFTPGo 2.7.6 ARM64 protocol + registry/backup tests 5/5 pass; serial backend 55 actual passes plus two executing failing authorization TODOs; frontend build/scoped lint and synthetic Chromium quota/pin/usage/unavailable/mobile checks pass. Linux kernel parent-death containment verified by actual supervisor SIGKILL. [Evidence and limitations](docs/SFTP_VERIFICATION.md). No live installation/restart, public listener, push or release.
-- **Implementation:** Local commit pending final source snapshot check; operator must select dedicated unprivileged identity/restart setup and review the documented expiry-outage behavior.
+- **Implementation:** `ac0b689` (local source), exact committed extraction 29/29 focused protocol/backup/storage checks and frontend build/scoped lint pass with installed dependency reuse. Operator must select dedicated unprivileged identity/restart setup and review the documented expiry-outage behavior.
 
 
 ### Backup location preview and configurable archive filename
