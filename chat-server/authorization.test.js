@@ -37,7 +37,8 @@ async function startServer(extraEnv = {}) {
     server.stdout.on('data', chunk => { output += chunk; });
     server.stderr.on('data', chunk => { output += chunk; });
     let ready = false;
-    for (let i = 0; i < 100; i++) {
+    // A cold first start on a Raspberry Pi takes longer than a few seconds.
+    for (let i = 0; i < 600; i++) {
         if (server.exitCode !== null) throw new Error(`Server exited early: ${output}`);
         try {
             await fetch(`${baseUrl}/api/chats`, { signal: AbortSignal.timeout(500) });
@@ -45,6 +46,7 @@ async function startServer(extraEnv = {}) {
             break;
         } catch { await new Promise(resolve => setTimeout(resolve, 25)); }
     }
+    if (!ready) server.kill('SIGKILL'); // otherwise the test process never exits
     assert.equal(ready, true, `Server did not start: ${output}`);
     return {
         baseUrl, dataDir, server,

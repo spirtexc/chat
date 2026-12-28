@@ -4,9 +4,19 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Built UI and start on boot
+
+- **Status:** Needs your verification (live on the Pi since 2026-12-28; an actual reboot not yet tested).
+- **Request (owner):** Replace the Vite development server on the Pi with built files and start the chat at boot.
+- **Acceptance criteria:** One backend process serves the site and `/admin` on the existing Tailscale URL; no Vite process; it returns after a reboot without anyone logging in; the development workflow still works.
+- **How to verify:** Open the Tailscale URL and `/admin`, send a message, then reboot the Pi and open it again.
+- **Commit:** `70e9912`.
+- **Checked (2026-12-28, temporary worktree on the Pi):** UI build and 17/17 UI tests; all server test files pass one at a time (one SFTP test skipped); launcher start, restart after `kill -9`, single instance, `--stop`, and crontab editing against a stub. Not checked: an actual reboot.
+- **Checked after cutover:** Tailscale URL `/` and `/admin` 200, `/api/chats` 401, `/internal` 404, login page renders in Chrome, server restarts after `kill -9`, crontab `@reboot` entry installed, port 5173 closed.
+
 ### Separate rate limits per user
 
-- **Status:** Needs your verification (implemented locally; server tests not yet run; not pushed or deployed).
+- **Status:** Needs your verification (server tests passed on the Pi 2026-12-28; owner check of the deployed behaviour pending).
 - **Problem:** Behind Tailscale Serve and Vite, all users shared one request and login limit.
 - **Acceptance criteria:** One client's failed sign-ins do not block others; forged forwarded addresses give no new budget to remote users; signed-in users have their own request budget; brute force stays bounded per account.
 - **How to verify:** `node --test rate-limit.test.js rate-limit-server.test.js security.test.js` in `chat-server/`; after restart, fail sign-in repeatedly on one device and sign in from another.

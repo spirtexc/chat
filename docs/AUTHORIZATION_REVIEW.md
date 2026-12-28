@@ -9,7 +9,7 @@ Line numbers elsewhere in this review refer to the 2026-10-19 source.
 1. **Medium — hidden DM attachments bypassed request visibility.** A recipient who knew a file ID could download a queued or rejected attachment. History, downloads, upload deduplication and re-attaching now share [`message-access.js`](../chat-server/message-access.js). The same rule applies after either account in the DM is deleted; before, removing the relation also made hidden messages reappear in the other person's history. The uploader always keeps access, and the first-contact attachment stays as visible as its message.
 2. **Medium — established socket and inactive accounts.** The 2026-10-19 source refreshed activity without checking the deadline. Source before this fix already checked it, but disconnected before the rejection acknowledgement could be delivered. `message:send` now rejects and acknowledges first, then deactivates and disconnects, without refreshing activity. The other activity paths (HTTP authentication, socket handshake, login, SFTP authentication and admissions) check the deadline before refreshing.
 
-The two former TODO tests in `authorization.test.js` are ordinary tests now, with an added DM attachment case. `message-access.test.js` passes (3/3, Windows, no dependencies). The server integration tests were **not run** for this fix.
+The two former TODO tests in `authorization.test.js` are ordinary tests now, with an added DM attachment case. `message-access.test.js` passes (3/3, Windows, no dependencies). The server integration tests passed on the Pi on 2026-12-28 (`authorization.test.js` 6/6, plus the lifecycle, realtime and security files), run one file at a time in a temporary worktree.
 
 ## Route matrix
 

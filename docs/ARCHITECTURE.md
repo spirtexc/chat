@@ -3,7 +3,8 @@
 ## Components
 
 - **Browser UI (`chat-ui/`)** — React 19 app. `src/App.jsx` owns the logged-in session, active conversation, message history, polling, and Socket.IO listeners. `/admin` renders a separate administrator console with in-memory admin-token state. `src/components/` contains the login, sidebar, message, input, chat-window, and admin UI. `src/services/` wraps authentication, chat, and upload requests.
-- **Vite (`chat-ui/vite.config.js`)** — serves the UI and proxies `/api` and `/socket.io` to `http://127.0.0.1:3000` during development.
+- **Vite (`chat-ui/vite.config.js`)** — development only: serves the UI and proxies `/api` and `/socket.io` to `http://127.0.0.1:3000`.
+- **Production** — the backend serves the built `chat-ui/dist` itself ([`web.js`](../chat-server/web.js)): static files and the `/admin` page route are answered before CORS, rate limits and storage. Every request must carry an allowed `Host`, and `/internal` refuses proxied requests.
 - **Backend (`chat-server/server.js`)** — CommonJS Express 5 HTTP API, Socket.IO server, bearer-token auth, a serialized durable cache backed by dual SQLite, and disk-backed upload/temp files.
 - **Dependencies** — frontend dependencies and scripts are in `chat-ui/package.json`; backend dependencies and the `node --test` suite are in `chat-server/package.json`.
 
@@ -48,7 +49,7 @@ The `/admin` console separates overview, archived-account management, registrati
 
 ## Trust boundaries and limitations
 
-The browser is untrusted; the server uses distinct user/admin bearer tokens for protected HTTP requests and authenticated sockets. The admin console is under the same loopback-bound Vite app, which the existing Tailscale Serve mapping exposes only to the Tailnet; admin APIs also require the admin credential. The prototype is still not production-ready: user tokens remain JavaScript-accessible, limits/session storage are process-local, live preview data is still volatile until controlled cutover, and deployment hardening remains. See [Security](SECURITY.md) before exposing it publicly.
+The browser is untrusted; the server uses distinct user/admin bearer tokens for protected HTTP requests and authenticated sockets. The admin console is part of the same loopback-bound app, which the Tailscale Serve mapping exposes only to the Tailnet; admin APIs also require the admin credential. The prototype is still not production-ready: user tokens remain JavaScript-accessible, limits/session storage are process-local, and deployment hardening remains. See [Security](SECURITY.md) before exposing it publicly.
 
 ## Browser session validation and invalidation
 

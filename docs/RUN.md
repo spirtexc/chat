@@ -1,8 +1,6 @@
 # 伺服器啟動指南
 
-本指南說明目前原始碼的本機開發啟動方式，可用啟動檔一併開啟前後端，也可手動分開運行。這不是正式部署程序；完整維運請參閱 [Operations](OPERATIONS.md)。
-
-> **現有預覽服務：不要直接停止或重啟。** 目前舊程序仍把帳號、邀請碼及訊息等資料放在記憶體，沒有受支援的一致性匯出工具。切換前必須有另行審查的匯出／匯入方案，或由擁有人明確接受記憶體資料遺失。以下命令只適用於已確認沒有舊程序衝突的本機環境；不是重啟既有服務的授權。詳見 [受控切換計畫](STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan)。
+本指南說明目前原始碼的本機**開發**啟動方式（Vite + 後端）。正式運行（只啟動後端、開機自動啟動）請看 [Operations](OPERATIONS.md#production-start-and-autostart)。
 
 ## 一鍵啟動檔
 
@@ -73,7 +71,7 @@ npm ci --prefix chat-ui
 
 ## 3. 啟動後端（終端 A）
 
-確認本指南開頭的舊程序限制已處理，再執行：
+確認埠號沒有被正式服務佔用後執行：
 
 ```sh
 cd /home/spi/chat/chat-server

@@ -16,8 +16,14 @@ const server = http.createServer(app);
 const config = require('./runtime-config').readConfig();
 const { createRateLimiter, createFailureGuard } = require('./rate-limit');
 const { relationKey, canSeeMessage, canAccessFile } = require('./message-access');
+const web = require('./web');
 const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
+const servesUI = web.hasUI(config.uiDir);
+// A UI served from here calls back with the server's own loopback origin.
+if (servesUI) for (const name of ['localhost', config.host === '::1' ? '[::1]' : config.host]) {
+    allowedOrigins.add(new URL(`http://${name}:${config.port}`).origin);
+}
 function checkOrigin(origin, callback) {
     if (!origin || allowedOrigins.has(origin)) return callback(null, true);
     callback(new Error('Origin not allowed'));
@@ -30,6 +36,10 @@ const io = new Server(server, {
     }
 });
 
+app.use(web.hostGuard(configuredOrigins));
+app.use('/internal', web.directOnly);
+// Static files are public and answered before CORS, rate limits and storage.
+if (servesUI) app.use(web.serveUI(config.uiDir));
 app.use(cors({ origin: checkOrigin, methods: ['GET', 'POST'], allowedHeaders: ['Content-Type', 'Authorization'] }));
 
 // Signed-in users are budgeted per account (about 90 requests/minute per open
