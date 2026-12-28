@@ -14,6 +14,7 @@ const app = express();
 app.disable('x-powered-by');
 const server = http.createServer(app);
 const config = require('./runtime-config').readConfig();
+const { createRateLimiter, createFailureGuard } = require('./rate-limit');
 const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
 function checkOrigin(origin, callback) {
@@ -30,34 +31,20 @@ const io = new Server(server, {
 
 app.use(cors({ origin: checkOrigin, methods: ['GET', 'POST'], allowedHeaders: ['Content-Type', 'Authorization'] }));
 
-function createRateLimiter({ windowMs, limit, onLimit }) {
-    const buckets = new Map();
-    let calls = 0;
-    return (req, res, next) => {
-        const now = Date.now();
-        const key = req.ip || req.socket.remoteAddress || 'unknown';
-        let bucket = buckets.get(key);
-        if (!bucket || bucket.resetAt <= now) {
-            bucket = { count: 0, resetAt: now + windowMs };
-            buckets.set(key, bucket);
+// Signed-in users are budgeted per account (about 90 requests/minute per open
+// tab); everything else per client address.
+function sessionBudget(req) {
+    const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    for (const [kind, sessions] of [['user', DB.sessions], ['admin', DB.adminSessions]]) {
+        const session = Object.hasOwn(sessions, token) ? sessions[token] : null;
+        if (session && session.expiresAt > Date.now()) {
+            return { key: `${kind}:${session.userId || session.username}`, limit: 900 };
         }
-        bucket.count += 1;
-        if (++calls % 256 === 0) {
-            for (const [ip, entry] of buckets) if (entry.resetAt <= now) buckets.delete(ip);
-        }
-        res.setHeader('RateLimit-Limit', String(limit));
-        res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - bucket.count)));
-        res.setHeader('RateLimit-Reset', String(Math.ceil(bucket.resetAt / 1000)));
-        if (bucket.count > limit) {
-            res.setHeader('Retry-After', String(Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))));
-            onLimit?.();
-            return res.status(429).json({ error: 'Too many requests; try again later' });
-        }
-        next();
-    };
+    }
+    return null;
 }
-
-app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300 }));
+app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300, classify: sessionBudget }));
+const loginFailures = createFailureGuard({ windowMs: 15 * 60_000, limit: 30 });
 const ordinaryJSON = express.json({limit:'32kb'}), controlJSON = express.json({limit:'1mb'});
 app.use((req,res,next) => {
     if (req.path === '/internal/sftp/tick') {
@@ -587,7 +574,9 @@ app.post('/api/login', createRateLimiter({
         }
 
         if (user) {
+            if (loginFailures.blocked(`user:${username}`, res)) return;
             if (!passwordMatches(user.passwordHash, password)) {
+                loginFailures.fail(`user:${username}`);
                 console.warn('[AUTH] Login rejected (401): invalid password');
                 return res.status(401).json({ error: "Invalid password" });
             }
@@ -639,8 +628,10 @@ app.post('/api/login', createRateLimiter({
 
 app.post('/api/admin/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 10 }), (req, res) => {
     const { username, password } = req.body || {};
+    if (loginFailures.blocked('admin', res)) return;
     if (!adminCredentials || typeof username !== 'string' || typeof password !== 'string' ||
         username !== adminCredentials.username || !passwordMatches(adminCredentials.passwordHash, password)) {
+        loginFailures.fail('admin');
         return res.status(401).json({ error: 'Invalid administrator credentials' });
     }
     const token = crypto.randomBytes(32).toString('hex');
