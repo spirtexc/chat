@@ -4,6 +4,14 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Separate rate limits per user
+
+- **Status:** Needs your verification (implemented locally; server tests not yet run; not pushed or deployed).
+- **Problem:** Behind Tailscale Serve and Vite, all users shared one request and login limit.
+- **Acceptance criteria:** One client's failed sign-ins do not block others; forged forwarded addresses give no new budget to remote users; signed-in users have their own request budget; brute force stays bounded per account.
+- **How to verify:** `node --test rate-limit.test.js rate-limit-server.test.js security.test.js` in `chat-server/`; after restart, fail sign-in repeatedly on one device and sign in from another.
+- **Commit:** `6bceb7e`.
+
 ### Chat scrolling and multiple GIFs
 
 - **Status:** Needs your verification (implemented locally; not pushed or deployed).

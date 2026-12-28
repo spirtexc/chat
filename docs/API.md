@@ -2,7 +2,16 @@
 
 This is the current interface implemented by `chat-server/server.js` and used by the UI service wrappers. It describes behavior, not a security certification. Ordinary protected requests use `Authorization: Bearer <user-token>`; admin endpoints use a separate `Authorization: Bearer <admin-token>`. Socket.IO uses `auth: { token }` during connection. Both session types are process-memory sessions and are invalidated by server restart or logout. See [Security](SECURITY.md) for remaining risks.
 
-Application API routes are under `/api`. The operational liveness endpoint `GET /healthz` is outside that prefix, unauthenticated, returns `{ "status": "ok" }` with `Cache-Control: no-store`, and is not a durability/readiness check. JSON requests use `application/json`; upload chunks are sent as raw binary bodies. The server applies a 32 KiB JSON body limit, an IP-based API limit of 300 requests/minute, and a login limit of 10 requests/15 minutes. These counters are in memory and use the direct peer IP.
+Application API routes are under `/api`. The operational liveness endpoint `GET /healthz` is outside that prefix, unauthenticated, returns `{ "status": "ok" }` with `Cache-Control: no-store`, and is not a durability/readiness check. JSON requests use `application/json`; upload chunks are sent as raw binary bodies. The server applies a 32 KiB JSON body limit and in-memory rate limits ([`rate-limit.js`](../chat-server/rate-limit.js)):
+
+| Limit | Budget | Keyed by |
+| --- | --- | --- |
+| `/api` with a valid user or admin session | 900 requests/minute | account |
+| Other `/api` requests (including invalid tokens) | 300 requests/minute | client address |
+| `POST /api/login`, `POST /api/admin/login` (separate counters) | 10 requests/15 minutes | client address |
+| Failed passwords, per existing account and for the administrator | 30/15 minutes, then `429` even for the correct password | account |
+
+The client address is the last `X-Forwarded-For` entry when the direct peer is loopback, otherwise the peer address. `429` responses carry `Retry-After`. Internal SFTP routes are not covered by these limits.
 
 ## HTTP endpoints
 
