@@ -23,6 +23,20 @@
 
 - Users can attach uploaded files to chat messages. Files expire seven days after upload completion, are visibly marked `已過期`, and downloads return HTTP 410. Expired file bytes are included in protected weekly/monthly archive bundles.
 
+### Inline media and links
+
+`http`/`https` links in message text are clickable ([parser](../chat-ui/src/utils/media.js), [components](../chat-ui/src/components/MessageMedia.jsx)). Private, group and public chats share this rendering.
+
+| Content | Shown as |
+| --- | --- |
+| Link whose path ends in png, jpg, jpeg, gif, webp or avif | Inline image |
+| Link ending in mp4, webm, or mp3, wav, ogg, m4a, aac, flac, opus | Video or audio player |
+| YouTube `watch`, `youtu.be` or `shorts` link on an exact YouTube host with a valid video ID | `youtube-nocookie.com` player, no autoplay |
+| Uploaded image (also bmp) | Inline image, fetched when scrolled near |
+| Uploaded video (also m4v, mov, ogv) or audio | Play button; the whole file (up to 25 MiB) is downloaded before playback |
+
+Up to eight distinct links per message are embedded. Uploaded types are chosen by filename extension, and codec support depends on the browser; Download remains. Expired or missing files are not previewed. A linked embed that fails to load is hidden and its link remains; `http` media may be blocked on an `https` page. The request list in the sidebar still shows plain text.
+
 ## Current implementation versus intended behavior
 
 | Area | Current source behavior | Status / remaining gap |

@@ -17,6 +17,11 @@ This remains a prototype and is **not ready for public hosting**. Local source n
 - **Administrator surface:** a separate `/admin` page and API use a separate credential and token. In the current deployment, Vite and the backend bind to loopback and Tailscale Serve is tailnet-only; this is a deployment boundary, not a general network ACL for arbitrary hosting.
 - **Unbounded upload metadata/chunks:** metadata is capped at 25 MB, chunk bodies at 1 MB with exact expected sizes, indexes/sequences are checked, SHA-256 and assembled size are verified, duplicate/concurrent chunks are rejected, upload actions require the owner, active upload quotas are enforced, and stale/unresumable temp data is cleaned.
 - **Unsafe downloaded content:** file responses use `application/octet-stream` and a sanitized attachment filename.
+- **Inline media:** message text is rendered as React text and `http`/`https` anchors, never as HTML. Links with embedded credentials are not embedded; YouTube hosts are matched exactly and the video ID is validated. Uploaded previews reuse the authorized `GET /api/files/:fileId` request (bearer header, no token in URLs, files not public) and a blob URL that is revoked when the message is unmounted. The blob type comes from an image/video/audio allowlist, so uploaded SVG and HTML are not rendered.
+
+### Privacy note: external embeds
+
+Viewing a chat makes the viewer's browser contact Giphy, YouTube or whatever host a message links to, without a click. That host, chosen by the message sender, sees the viewer's IP address, browser details and request time. Images are requested without a referrer; the YouTube frame, and normally linked video/audio, send the chat site's origin (not the page path). A sender can also point an embed at an address on the viewer's own network, causing a plain GET from their browser. There is no setting to turn automatic embeds off and no media proxy.
 
 ## Remaining TODOs and verification plan
 

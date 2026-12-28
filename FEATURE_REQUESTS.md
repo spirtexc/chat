@@ -4,6 +4,14 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Play images, video, audio and YouTube links inside chat
+
+- **Status:** Needs your verification (implemented locally; not pushed or deployed).
+- **Request (owner):** Linked GIFs/WebP, YouTube links and uploaded files such as `intro_edited.mp4` "should be playable directly".
+- **Behavior / acceptance criteria:** Direct `http`/`https` image, mp4/webm and audio links show inline; YouTube watch, `youtu.be` and Shorts links show a `youtube-nocookie.com` player without autoplay. The original link and surrounding text stay; other links are ordinary links. Uploaded images show when scrolled near; uploaded video/audio load and play after pressing Play; Download remains. Uploaded SVG/HTML are never shown inline. File authorization is unchanged. Same behavior in private, group and public chats, for own and received messages, including narrow screens.
+- **How to verify:** Send the four examples from your screenshot (Giphy WebP, Giphy GIF, YouTube link, MP4 upload), from both sides, on desktop and phone. Uploaded files older than seven days have expired and will not play.
+- **Commit:** `9ab64e1`.
+
 ### Per-user SFTP using chat website accounts
 
 - **Status:** In progress (owning-lane activity/expiry repair implemented and checked; independent re-review of the new SSH/SFTP gateway remains required before owner verification or activation).
