@@ -15,6 +15,7 @@ app.disable('x-powered-by');
 const server = http.createServer(app);
 const config = require('./runtime-config').readConfig();
 const { createRateLimiter, createFailureGuard } = require('./rate-limit');
+const { relationKey, canSeeMessage, canAccessFile } = require('./message-access');
 const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
 function checkOrigin(origin, callback) {
@@ -778,8 +779,6 @@ function createNewUser(username, password) {
     };
 }
 
-function relationKey(a, b) { return [a, b].sort().join(':'); }
-
 function deleteAccount(userId, reason = 'manual') {
     const user = Object.values(DB.users).find(item => item.userId === userId);
     if (!user) return false;
@@ -1195,13 +1194,7 @@ app.post('/api/upload/complete', async (req, res) => {
 });
 
 function userCanAccessFile(userId, fileId) {
-    const file = DB.files[fileId];
-    if (!file) return false;
-    return file.createdBy === userId || DB.messages.some(m => m.fileId === fileId && (
-        m.targetType === 'public' ||
-        (m.targetType === 'private' && (m.senderId === userId || m.targetId === userId)) ||
-        (m.targetType === 'group' && DB.groups.some(g => g.id === m.targetId && g.members.includes(userId)))
-    ));
+    return canAccessFile(DB, userId, fileId);
 }
 
 // 4. Get File
@@ -1247,14 +1240,11 @@ app.get('/api/messages', (req, res) => {
     if (targetType === 'private') {
         if (!userId) return res.status(400).json({ error: "Missing userId for private messages" });
         // Bidirectional filter: (A->B or B->A)
-        const relation = DB.dmRelations[relationKey(userId, targetId)];
         msgs = DB.messages.filter(m =>
             m.targetType === 'private' && (
                 (m.senderId === userId && m.targetId === targetId) ||
                 (m.senderId === targetId && m.targetId === userId)
-            ) && (!relation || relation.status === 'accepted' || m.id === relation.requestMessageId ||
-                (relation.status === 'pending' && m.senderId === userId) ||
-                (relation.status === 'rejected' && m.sendFailed && m.senderId === userId))
+            ) && canSeeMessage(DB, userId, m)
         );
     } else {
         if (targetType === 'group' && !DB.groups.some(g => g.id === targetId && g.members.includes(userId))) {
@@ -1326,15 +1316,23 @@ io.on('connection', (socket) => {
             ack({ ok: false, error: 'Session expired' });
             return;
         }
-        const sender = findActiveUserById(socket.userId);
-        if (!sender) { socket.disconnect(true); ack({ ok: false, error: 'Account deactivated' }); return; }
+        // Check the deadline before counting this as activity. Acknowledge first:
+        // account deletion queues the disconnect, and effects run in order.
+        const sender = findUserById(socket.userId);
+        if (!sender || sftp.expired(sender, ACCOUNT_INACTIVITY_MS)) {
+            ack({ ok: false, error: 'Account deactivated' });
+            if (sender) deleteAccount(sender.userId, 'inactive');
+            gate.defer(() => socket.disconnect(true));
+            return;
+        }
         sender.lastActivityAt = Date.now();
         purgeInactiveUsers();
         if (socket.messageRate.resetAt <= Date.now()) socket.messageRate = { count: 0, resetAt: Date.now() + 60_000 };
         if (++socket.messageRate.count > 60) { ack({ ok: false, error: 'Rate limit exceeded' }); return; }
         // msg: { senderId, targetType, targetId, content, fileId }
         if (!msg || msg.senderId !== socket.userId || typeof msg.targetId !== 'string' || msg.targetId.length > 128 ||
-            typeof msg.content !== 'string' || msg.content.length > 5000) { ack({ ok: false, error: 'Invalid message' }); return; }
+            typeof msg.content !== 'string' || msg.content.length > 5000 ||
+            (msg.fileId && typeof msg.fileId !== 'string')) { ack({ ok: false, error: 'Invalid message' }); return; }
         if (!['public', 'group', 'private'].includes(msg.targetType)) { ack({ ok: false, error: 'Invalid target type' }); return; }
         if (msg.targetType === 'public' && msg.targetId !== 'public') { ack({ ok: false, error: 'Invalid target' }); return; }
         if (msg.targetType === 'group' && !DB.groups.some(g => g.id === msg.targetId && g.members.includes(socket.userId))) { ack({ ok: false, error: 'Group membership required' }); return; }
