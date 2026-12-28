@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import { authService } from '../services/auth';
 import { embedsFor, splitLinks, uploadedMedia } from '../utils/media';
 import { LinkEmbed, UploadedMedia } from './MessageMedia';
@@ -52,10 +52,15 @@ export default function MessageBubble({ message, isOwn, senderName }) {
             </>
           ) : message.content ? (
             <>
-              {segments.map((segment, index) => segment.type === 'link'
-                ? <a key={index} className="message-link" href={segment.value} target="_blank" rel="noopener noreferrer">{segment.value}</a>
-                : segment.value)}
-              {embeds.map(media => <LinkEmbed key={media.src} media={media} />)}
+              <div className="message-text">
+                {segments.map((segment, index) => segment.type === 'link'
+                  ? <Fragment key={index}>
+                      {segments[index - 1]?.type === 'link' && ' '}
+                      <a className="message-link" href={segment.value} target="_blank" rel="noopener noreferrer">{segment.value}</a>
+                    </Fragment>
+                  : segment.value)}
+              </div>
+              {embeds.map((media, index) => <LinkEmbed key={`${index}:${media.src}`} media={media} />)}
             </>
           ) : (message.sendFailed ? '訊息未發送' : '')}
           {message.sendFailed && <span className="send-failed" title={message.sendError || message.error}>❗</span>}
@@ -97,6 +102,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
           .message-content.has-media { width: 85%; }
         }
 
+        .message-text { white-space: pre-wrap; }
         .message-link { color: inherit; text-decoration: underline; }
         .media-image, .media-video, .media-frame, .media-audio { display: block; max-width: 100%; margin: 0.5rem 0; border: 0; border-radius: 8px; }
         .media-image, .media-video { height: auto; max-height: 360px; }

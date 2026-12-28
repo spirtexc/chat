@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { pasteSeparator } from '../utils/media';
 
 export default function ChatInput({ onSendMessage, onFileUpload, disabled }) {
   const [text, setText] = useState('');
@@ -7,8 +8,25 @@ export default function ChatInput({ onSendMessage, onFileUpload, disabled }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!text.trim() || disabled) return;
-    onSendMessage(text);
+    onSendMessage(text.trim());
     setText('');
+  };
+
+  // Enter sends, Shift+Enter adds a line. Enter that confirms an IME candidate
+  // (Chinese input) does neither.
+  const handleKeyDown = (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    handleSubmit(e);
+  };
+
+  const handlePaste = (e) => {
+    const pasted = e.clipboardData.getData('text');
+    const field = e.target;
+    const separator = pasteSeparator(field.value.slice(0, field.selectionStart), pasted);
+    if (!separator) return;
+    e.preventDefault();
+    field.setRangeText(separator + pasted, field.selectionStart, field.selectionEnd, 'end');
+    setText(field.value);
   };
 
   const handleFileChange = (e) => {
@@ -37,10 +55,12 @@ export default function ChatInput({ onSendMessage, onFileUpload, disabled }) {
         📎
       </button>
 
-      <input
-        type="text"
+      <textarea
+        rows={Math.min(4, text.split('\n').length)}
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
         placeholder={disabled ? "Chat disabled" : "Type a message..."}
         disabled={disabled}
         className="message-input"
@@ -61,9 +81,20 @@ export default function ChatInput({ onSendMessage, onFileUpload, disabled }) {
 
         .message-input {
           flex: 1;
+          min-width: 0;
           background: var(--bg-primary);
           border: 1px solid var(--bg-tertiary);
           color: var(--text-primary);
+          padding: 0.75rem 1rem;
+          border-radius: var(--border-radius);
+          outline: none;
+          font: inherit;
+          line-height: 1.4;
+          resize: none;
+        }
+
+        .message-input:focus {
+          border-color: var(--accent-color);
         }
 
         .send-btn {

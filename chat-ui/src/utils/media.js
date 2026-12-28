@@ -3,7 +3,7 @@
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef]+/gi;
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com']);
-export const MAX_EMBEDS_PER_MESSAGE = 8;
+export const MAX_EMBEDS_PER_MESSAGE = 20;
 
 const LINK_KINDS = {
     png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', avif: 'image',
@@ -79,28 +79,46 @@ function trimUrl(raw) {
     }
 }
 
+// Links pasted back to back arrive glued together. Start a new link at each
+// inner http(s):// unless the preceding character shows it is part of the outer
+// URL (?url=https://..., web.archive.org/web/2020/https://...).
+function splitGlued(raw) {
+    return raw.split(/(?<=[^/=?&#:,;+|@%([{])(?=https?:\/\/)/i);
+}
+
 // Splits text into { type: 'text' | 'link' } segments whose values concatenate
 // back to the original string.
 export function splitLinks(text) {
     const segments = [];
     let end = 0;
     for (const match of String(text ?? '').matchAll(URL_PATTERN)) {
-        const value = trimUrl(match[0]);
-        if (!parseHttpUrl(value)) continue;
-        if (match.index > end) segments.push({ type: 'text', value: text.slice(end, match.index) });
-        segments.push({ type: 'link', value });
-        end = match.index + value.length;
+        let start = match.index;
+        for (const part of splitGlued(match[0])) {
+            const value = trimUrl(part);
+            if (parseHttpUrl(value)) {
+                if (start > end) segments.push({ type: 'text', value: text.slice(end, start) });
+                segments.push({ type: 'link', value });
+                end = start + value.length;
+            }
+            start += part.length;
+        }
     }
     if (end < String(text ?? '').length) segments.push({ type: 'text', value: String(text).slice(end) });
     return segments;
 }
 
+// One embed per media link, repeats included, in message order.
 export function embedsFor(segments) {
-    const embeds = new Map();
-    for (const segment of segments) {
-        if (segment.type !== 'link' || embeds.size >= MAX_EMBEDS_PER_MESSAGE) continue;
-        const media = classifyLink(segment.value);
-        if (media) embeds.set(media.src, media);
-    }
-    return [...embeds.values()];
+    return segments
+        .map(segment => segment.type === 'link' && classifyLink(segment.value))
+        .filter(Boolean)
+        .slice(0, MAX_EMBEDS_PER_MESSAGE);
+}
+
+// A space to put before pasted text when it would otherwise glue a link onto the
+// link just before the caret.
+export function pasteSeparator(before, pasted) {
+    if (!/^https?:\/\//i.test(pasted)) return '';
+    const last = splitLinks(before).at(-1);
+    return last?.type === 'link' && !/[/=?&#:,;+|@%([{]$/.test(before) ? ' ' : '';
 }

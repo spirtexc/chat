@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyLink, embedsFor, splitLinks, uploadedMedia, MAX_EMBEDS_PER_MESSAGE } from '../src/utils/media.js';
+import { classifyLink, embedsFor, pasteSeparator, splitLinks, uploadedMedia, MAX_EMBEDS_PER_MESSAGE } from '../src/utils/media.js';
 
 const embed = 'https://www.youtube-nocookie.com/embed/0MNUJMzLZIM';
 
@@ -37,9 +37,34 @@ test('text around links is preserved and punctuation is not part of the link', (
   assert.deepEqual(splitLinks(''), []);
   assert.deepEqual(splitLinks(undefined), []);
 });
-test('embeds are deduplicated and capped', () => {
-  const many = Array.from({ length: 20 }, (_, i) => `https://a.test/${i}.gif https://a.test/${i}.gif`).join(' ');
+test('repeated links embed as often as posted, up to the cap', () => {
+  assert.equal(embedsFor(splitLinks('https://a.test/1.gif\nhttps://a.test/1.gif https://a.test/1.webp')).length, 3);
+  const many = Array.from({ length: 30 }, (_, i) => `https://a.test/${i}.gif`).join(' ');
   assert.equal(embedsFor(splitLinks(many)).length, MAX_EMBEDS_PER_MESSAGE);
+});
+const links = text => splitLinks(text).filter(s => s.type === 'link').map(s => s.value);
+test('links glued together by pasting are split', () => {
+  const one = 'https://media3.giphy.com/media/v1.Y2lk/abc/giphy.webp';
+  const two = 'https://media2.giphy.com/media/v1.Y2lk/def/giphy.webp';
+  const three = 'http://media.giphy.com/media/ghi/giphy.gif?cid=1&ct=g';
+  const text = `看${one}${two}${three}${one}`;
+  assert.deepEqual(links(text), [one, two, three, one]);
+  assert.equal(splitLinks(text).map(s => s.value).join(''), text);
+  assert.equal(embedsFor(splitLinks(text)).length, 4);
+});
+test('a URL carried inside another URL stays one link', () => {
+  for (const url of ['https://a.test/r?url=https://b.test/x.gif', 'https://web.archive.org/web/2020/https://b.test/',
+    'https://a.test/?https://b.test', 'https://a.test/#https://b.test', 'https://a.test/?l=https://b.test,https://c.test',
+    'https://a.test/p?q=see+https://b.test', 'https://a.test/?u=https%3A%2F%2Fb.test']) {
+    assert.deepEqual(links(url), [url], url);
+  }
+});
+test('pasting a link right after a link inserts a space', () => {
+  assert.equal(pasteSeparator('https://a.test/1.gif', 'https://a.test/2.gif'), ' ');
+  for (const [before, pasted] of [['', 'https://a.test'], ['hi ', 'https://a.test'], ['https://a.test ', 'https://b.test'],
+    ['https://a.test/?url=', 'https://b.test'], ['https://a.test/1.gif', 'more text']]) {
+    assert.equal(pasteSeparator(before, pasted), '', before + pasted);
+  }
 });
 test('uploaded media uses an extension allowlist, never SVG or HTML', () => {
   assert.deepEqual(uploadedMedia('intro_edited.mp4'), { type: 'video/mp4', kind: 'video' });
