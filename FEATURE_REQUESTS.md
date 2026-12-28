@@ -6,12 +6,13 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### Built UI and start on boot
 
-- **Status:** Needs your verification (committed; the cutover on the Pi is not done).
+- **Status:** Needs your verification (live on the Pi since 2026-12-28; an actual reboot not yet tested).
 - **Request (owner):** Replace the Vite development server on the Pi with built files and start the chat at boot.
 - **Acceptance criteria:** One backend process serves the site and `/admin` on the existing Tailscale URL; no Vite process; it returns after a reboot without anyone logging in; the development workflow still works.
-- **How to verify:** Follow the cutover commands, open the Tailscale URL and `/admin`, send a message, then reboot the Pi and open it again.
+- **How to verify:** Open the Tailscale URL and `/admin`, send a message, then reboot the Pi and open it again.
 - **Commit:** `70e9912`.
-- **Checked (2026-12-28, temporary worktree on the Pi):** UI build and 17/17 UI tests; all server test files pass one at a time (one SFTP test skipped); launcher start, restart after `kill -9`, single instance, `--stop`, and crontab editing against a stub. Not checked: an actual reboot, or the Tailscale mapping to port 3000.
+- **Checked (2026-12-28, temporary worktree on the Pi):** UI build and 17/17 UI tests; all server test files pass one at a time (one SFTP test skipped); launcher start, restart after `kill -9`, single instance, `--stop`, and crontab editing against a stub. Not checked: an actual reboot.
+- **Checked after cutover:** Tailscale URL `/` and `/admin` 200, `/api/chats` 401, `/internal` 404, login page renders in Chrome, server restarts after `kill -9`, crontab `@reboot` entry installed, port 5173 closed.
 
 ### Separate rate limits per user
 
