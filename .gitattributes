@@ -1,3 +1,4 @@
 # Keep launchers usable after checkout on either operating system.
 docs/run.bat text eol=crlf
 docs/run.sh text eol=lf
+scripts/*.sh text eol=lf

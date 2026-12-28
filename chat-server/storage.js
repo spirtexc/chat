@@ -25,6 +25,12 @@ function safePath(root, relative) {
     }
     return current;
 }
+// Linux names each boot; elsewhere the lock relies on the PID alone.
+function bootId() { try { return fs.readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim(); } catch { return ''; } }
+function releaseLock(lock) {
+    try { fs.unlinkSync(path.join(lock,'boot')); } catch {}
+    try { fs.unlinkSync(path.join(lock,'pid')); fs.rmdirSync(lock); } catch {}
+}
 function syncFile(file) { const fd = fs.openSync(file, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
 function calendarCutoff(now, months) {
     const value = new Date(now), day = value.getUTCDate();
@@ -62,10 +68,15 @@ class Storage {
             catch (error) {
                 const pid = Number(fs.readFileSync(path.join(this.lock,'pid'),'utf8'));
                 if (!Number.isSafeInteger(pid) || pid < 1) throw error;
-                try { process.kill(pid,0); throw error; } catch (probe) { if (probe.code !== 'ESRCH') throw error; }
-                fs.unlinkSync(path.join(this.lock,'pid')); fs.rmdirSync(this.lock); fs.mkdirSync(this.lock,{mode:0o700});
+                // After a reboot the recorded PID may belong to an unrelated process.
+                let boot = ''; try { boot = fs.readFileSync(path.join(this.lock,'boot'),'utf8'); } catch {}
+                if (!boot || !bootId() || boot === bootId()) {
+                    try { process.kill(pid,0); throw error; } catch (probe) { if (probe.code !== 'ESRCH') throw error; }
+                }
+                releaseLock(this.lock); fs.mkdirSync(this.lock,{mode:0o700});
             }
             fs.writeFileSync(path.join(this.lock,'pid'),String(process.pid),{flag:'wx',mode:0o600});
+            if (bootId()) fs.writeFileSync(path.join(this.lock,'boot'),bootId(),{flag:'wx',mode:0o600});
         } catch { throw new Error('Data root locked; verify no server/restore is active before removing stale .writer-lock'); }
         try {
             this.db = new Database(identity); this.db.prepare('ATTACH DATABASE ? AS chat').run(chat);
@@ -94,7 +105,7 @@ class Storage {
             this.settings(); this.baseline = null;
         } catch (error) { this.close(); throw error; }
     }
-    close() { this.db?.close(); this.db = null; try { fs.unlinkSync(path.join(this.lock,'pid')); fs.rmdirSync(this.lock); } catch {} }
+    close() { this.db?.close(); this.db = null; releaseLock(this.lock); }
     load(state) {
         for (const [collection, schema] of Object.entries(domains)) {
             const rows = this.db.prepare(`SELECT id,json FROM ${schema}.records WHERE collection=? ORDER BY timestamp,id`).all(collection);
