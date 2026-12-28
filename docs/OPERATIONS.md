@@ -2,7 +2,7 @@
 
 ## Local development
 
-After installing dependencies, use [Windows run.bat](run.bat) or executable [Linux run.sh](run.sh) for local startup. These check the default ports without terminating existing services. For a Traditional Chinese step-by-step guide to installation, startup, health checks and stopping, see [伺服器啟動指南](RUN.md). The existing memory-only preview must not be restarted as part of setup.
+After installing dependencies, use [Windows run.bat](run.bat) or executable [Linux run.sh](run.sh) for local startup. These check the default ports without terminating existing services. For a Traditional Chinese step-by-step guide to installation, startup, health checks and stopping, see [伺服器啟動指南](RUN.md).
 
 Run backend and frontend in separate terminals:
 
@@ -14,7 +14,7 @@ cd chat-server && npm ci && npm start
 cd chat-ui && npm ci && npm run dev
 ```
 
-Expected defaults: backend `127.0.0.1:3000`, Vite `127.0.0.1:5173`. Both services bind to loopback; Vite proxies `/api` and `/socket.io` to the backend. The separate administrator console is at `/admin`; it uses the locally provisioned administrator credential and a separate bearer token. The current Tailscale Serve mapping exposes the UI to the Tailnet, so Tailnet members can reach the login page but must still authenticate as an administrator.
+This is the development arrangement. Expected defaults: backend `127.0.0.1:3000`, Vite `127.0.0.1:5173`. Both services bind to loopback; Vite proxies `/api` and `/socket.io` to the backend. The separate administrator console is at `/admin`; it uses the locally provisioned administrator credential and a separate bearer token. The Tailscale Serve mapping exposes the UI to the Tailnet, so Tailnet members can reach the login page but must still authenticate as an administrator.
 
 The backend validates `HOST` (only `127.0.0.1` or `::1`) and `PORT` (integer 1–65535; default `3000`); `CORS_ORIGINS` is a comma-separated list of exact HTTP(S) origins, with only local Vite origins by default; Tailnet origins must be supplied explicitly. Set it explicitly if the browser origin changes. `CHAT_DATA_DIR` defaults to project-relative `data/` and holds both SQLite databases, uploads, temporary chunks, archives and (by default) backups; Admin can select another safe project-contained backup folder. `SESSION_TTL_MS` defaults to seven days. `ACCOUNT_INACTIVITY_MS` defaults to seven days since the last authenticated activity; `LIFECYCLE_INTERVAL_MS` controls account/invite/file/archive maintenance (one minute by default). `INVITE_TTL_MS` defaults to three days and `FILE_RETENTION_MS` to seven days. `UPLOAD_IDLE_TIMEOUT_MS` (one hour), `UPLOAD_MAX_LIFETIME_MS` (24 hours), and `UPLOAD_CLEANUP_INTERVAL_MS` (15 minutes) configure temporary upload cleanup. Keep lifecycle defaults in production.
 
@@ -22,11 +22,11 @@ For a fresh durable root, administrator provisioning reads ignored `chat-server/
 
 Completed uploads are copied to archive staging after seven days. Closed UTC calendar weeks are compressed into weekly tarballs; after a calendar month closes, its weekly bundles are merged into a monthly tarball. Manifests and sidecars include source times and SHA-256 checksums. Archive files are under data-root `archive/`; only admin APIs expose bundle listing/download. Archive jobs verify bundles before consuming weekly inputs and retain sources if compression fails. Account snapshots remain available for admin restoration. These lifecycle bundles are not full database snapshots. Full snapshots are configured separately in Admin Storage & maintenance.
 
-To stop either service, stop its terminal process. For the new durable source a restart clears sessions and interrupted-upload state, not committed records. The existing preview still runs the old memory-only process: do not restart it without the separately reviewed cutover/export plan.
+To stop either service, stop its terminal process. For the new durable source a restart clears sessions and interrupted-upload state, not committed records.
 
 Login rejections and generic login-handler errors are written to the backend terminal with an `[AUTH]` prefix. Logs record the failure category, not usernames, passwords, or session tokens. The login rate-limit rejection is logged the same way.
 
-Rate limits are per client address or account ([details](API.md)); restarting the backend clears them. Behind Tailscale Serve the client address comes from `X-Forwarded-For`. Leave `xfwd` off in the Vite proxy: with it on, the last entry is loopback and all users share one budget again.
+Rate limits are per client address or account ([details](API.md)); restarting the backend clears them. Behind Tailscale Serve the client address comes from `X-Forwarded-For`. Production has no Vite hop. In development, leave `xfwd` off in the Vite proxy: with it on, the last entry is loopback and all users share one budget again.
 
 Useful UI commands from `chat-ui/`:
 
@@ -37,34 +37,42 @@ npm run build
 
 Backend security integration tests are available through `npm test` from `chat-server/`. This guide records the command only; consult the current [security verification status](SECURITY.md#verification-status) for the last recorded result. UI checks are `npm run lint` and `npm run build` from `chat-ui/`. Record only checks actually run.
 
-## Existing Tailscale setup
+## Production start and autostart
 
-The handoff records a tailnet-only Tailscale Serve URL at `https://spi.tail380dbe.ts.net:8443/`, proxying to the local Vite server. Vite explicitly allows this hostname and binds to loopback in `chat-ui/vite.config.js`; the backend also remains on loopback. This requires both local development processes to remain running. The exact restart commands and Serve disable command are in [HANDOFF.md](../HANDOFF.md).
-
-### Restart this Tailnet preview
-
-The private, owner-readable `/home/spi/.config/chat/preview.env` includes the exact `https://spi.tail380dbe.ts.net:8443` origin alongside local development origins. Node does not auto-load `.env`; use this configuration explicitly:
+In production only the backend runs. It serves the built UI from `chat-ui/dist` (override: `CHAT_UI_DIR`) on `127.0.0.1:3000`, including `/admin`; Vite is not used ([`web.js`](../chat-server/web.js)). Hashed files under `/assets/` are cached for a year, `index.html` and other files are revalidated.
 
 ```sh
-cd /home/spi/chat/chat-server
-node --env-file=/home/spi/.config/chat/preview.env server.js
+cd /home/spi/chat
+(cd chat-ui && npm ci && npm run build)        # after every UI change
+./scripts/start-production.sh --env-file /home/spi/.config/chat/preview.env   # stays in the foreground
+./scripts/start-production.sh --stop           # from another shell
+./scripts/install-autostart.sh --env-file /home/spi/.config/chat/preview.env  # crontab @reboot; --remove undoes it
 ```
 
-Alternatively, start both services with `./docs/run.sh --env-file /home/spi/.config/chat/preview.env` from the project root (Windows: `docs\run.bat --env-file "C:\private\server.env"` with a local file). The launcher validates configuration, prints only allowed origins, and refuses occupied ports; it never replaces an existing service. Existing shell environment overrides env-file values. See [launcher guide](RUN.md#使用-tailnet自訂來源).
+The launcher allows one instance, restarts the backend when it exits (delay doubling up to 60 s) and logs to `~/.local/state/chat/server.log` (rotated to `server.log.1` at 10 MiB, checked when the server restarts). It does not build or install anything. Run in the background with `setsid nohup ./scripts/start-production.sh ... </dev/null >/dev/null 2>&1 &`. A backend restart signs everyone out.
 
-For the manual backend command above, start Vite separately with `npm run dev -- --host 127.0.0.1 --strictPort` from `chat-ui/`. Keep these long-running processes in persistent host terminals/process sessions. Plain `npm start` uses local-only default origins and will reject Tailnet browser requests with `Origin not allowed`. Do not replace exact-origin checks with a wildcard or rewrite the browser Origin in the proxy. No Tailscale mapping changes are needed.
+Autostart uses `crontab @reboot` because this Pi's `systemd-logind` was not working on 2026-12-28, so a lingering systemd user service was not available. A writer lock left by an earlier boot is discarded automatically.
 
-Verification on 2026-10-19: Tailnet `/admin` returned 200; protected admin API via HTTPS and the local Vite proxy returned 401 (authentication required) with the correct allow-origin header; an untrusted origin returned 403. Both listeners remained loopback. Real administrator login remains for owner verification.
+A rebuilt UI is picked up without a restart if the backend was started with a UI already built; server code changes need `--stop` and start.
 
-This is a development arrangement, not public hosting. Do not use Tailscale Funnel or expose the app publicly before addressing [security blockers](SECURITY.md).
+## Tailscale Serve
+
+`https://spi.tail380dbe.ts.net:8443/` is tailnet-only and must point at the backend:
+
+```sh
+tailscale serve --bg --https=8443 http://127.0.0.1:3000
+```
+
+Until that command is run on the Pi, the mapping still points at the Vite port (5173). The origin `https://spi.tail380dbe.ts.net:8443` must be in `CORS_ORIGINS` (the private `/home/spi/.config/chat/preview.env` has it). The backend accepts only loopback names and the host names of those origins in `Host`; its own `http://localhost:PORT` and `http://127.0.0.1:PORT` origins are allowed automatically when it serves the UI. Do not use Tailscale Funnel or expose the app publicly before addressing [security blockers](SECURITY.md).
 
 ## Common checks
 
-- UI cannot reach API: make sure the server is running on port 3000 and use the Vite URL, not a direct API URL.
+- UI cannot reach API: check that the backend runs on port 3000. In development use the Vite URL; in production use the backend URL or the Tailscale URL.
+- Production page is `Cannot GET /`: `chat-ui/dist` was missing when the backend started; build and restart.
 - API returns `401`: log in again; bearer-token sessions expire after seven days by default and are lost on backend restart.
-- Socket updates missing: check that Vite's `/socket.io` WebSocket proxy reaches the server.
+- Socket updates missing: check that `/socket.io` reaches the server (in development, through Vite's WebSocket proxy).
 - User/messages disappear or login token stops working: old sessions are expected to expire after restart; missing committed records in the durable source are not expected. Preserve the root and investigate; never recreate databases silently.
-- Tailscale URL unavailable: verify Vite and backend are running and inspect the current Tailscale Serve mapping; do not change existing mappings for other apps.
+- Tailscale URL unavailable: check the launcher log and `tailscale serve status`; do not change mappings for other apps.
 
 ## Server error watch
 

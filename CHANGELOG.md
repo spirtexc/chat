@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Run the chat from built files without the Vite development server: the backend serves the UI (including `/admin`) with caching headers, a Host check and no proxied access to internal routes; new scripts start it, restart it on failure and start it at boot through `crontab`; a data lock left by an earlier boot no longer blocks startup. Commit: `70e9912`.
+
 - Security: a DM recipient can no longer download or re-share attachments from queued or rejected messages with a known file ID, including after the sender deletes their account (which previously also revealed the hidden messages). Sending from an expired account's open connection is rejected with a reply and does not revive it. Needs a backend restart. Commit: `91fcd4f`.
 
 - Stop all users sharing one rate limit behind the proxy, so one person's failed sign-ins or many open tabs no longer block everyone. Sign-in attempts are limited per client, signed-in requests per account (900/minute), and failed passwords per account (30 per 15 minutes). Needs a backend restart, which signs everyone out. Commit: `6bceb7e`.
