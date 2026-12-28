@@ -1,6 +1,6 @@
 # Security status
 
-This remains a prototype and is **not ready for public hosting**. Local source now uses dual SQLite; the existing preview remains memory-only pending controlled cutover. Independent data/security review remains pending. Configure `CORS_ORIGINS` for exact frontend origins; defaults are local Vite origins only.
+This remains a prototype and is **not ready for public hosting**. Current source persists identity and chat data in two SQLite databases; sessions stay in memory. The operator reports that the running copy was started from this source with SQLite (not verified from this repository). Independent data/security review remains pending. Configure `CORS_ORIGINS` for exact frontend origins; defaults are local Vite origins only.
 
 ## Findings and progress
 
@@ -36,7 +36,7 @@ These items remain open. Do not expose the app publicly until the applicable ite
 - [x] **Close open account creation.** New accounts require a valid, unexpired, single-use invitation; user capacity is two active codes. Admins create invites through the separate admin API.
   - Verify: missing/expired/reused codes, concurrent redemption, capacity, expiry slot return, and inviter deletion are covered in `lifecycle.test.js`.
 - [x] **Complete authorization review** for every HTTP route and Socket.IO event. The [route/event matrix and findings](AUTHORIZATION_REVIEW.md) cover all 25 declared routes and registered socket handlers; expanded tests cover role separation, revoked tokens, identity scoping, DM decisions, upload completion, deduplication and attachment access.
-- [ ] **Remediate authorization findings:** queued/rejected DM attachments remain downloadable with a known ID, and established sockets refresh inactivity before checking the deadline. Both medium-severity findings have executing TODO regression tests; authorization sign-off remains blocked.
+- [x] **Remediate authorization findings** (`91fcd4f`; server integration tests still to be run): attachment access follows DM message visibility, and a send on an expired account is rejected without refreshing activity. See [review](AUTHORIZATION_REVIEW.md).
   - Verify: add negative tests using two or more users: forged sender, non-member group read/send/invite, unrelated private read/send, revoked/expired token, and guessed file IDs all fail; legitimate participants succeed.
 
 ### P1 — data integrity and account/session safety
@@ -89,7 +89,7 @@ The user chat shell now requires a successful initial server token check rather 
 
 ## Durable local implementation boundary
 
-Dual SQLite and full snapshot/restore are implemented and isolated-tested, not active on the old preview. DELETE/FULL attached commits serialize with filesystem maintenance; settings require administrator authentication and atomic audit/revision validation. Corruption, missing database halves, unknown schemas and pair/generation mismatches fail closed. Backups include password hashes, invitation codes and retained message/file data; protect them as private. Destination is project-contained, not arbitrary filesystem access. There is no at-rest encryption or multi-instance guarantee. Aborted async HTTP writers keep their gate hold until work settles, then roll back without leaking cache mutations into later writes. See [storage design](STORAGE_DESIGN.md) and [executed evidence](STORAGE_VERIFICATION.md). Existing two authorization TODO defects are not repaired or counted as passing by this work.
+Dual SQLite and full snapshot/restore are implemented and isolated-tested, DELETE/FULL attached commits serialize with filesystem maintenance; settings require administrator authentication and atomic audit/revision validation. Corruption, missing database halves, unknown schemas and pair/generation mismatches fail closed. Backups include password hashes, invitation codes and retained message/file data; protect them as private. Destination is project-contained, not arbitrary filesystem access. There is no at-rest encryption or multi-instance guarantee. Aborted async HTTP writers keep their gate hold until work settles, then roll back without leaking cache mutations into later writes. See [storage design](STORAGE_DESIGN.md) and [executed evidence](STORAGE_VERIFICATION.md).
 
 ## Local SFTP integration (not activated / not launch approval)
 

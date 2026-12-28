@@ -173,7 +173,8 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### HTTP and Socket.IO authorization review
 
-- **Status:** Blocked
+- **Status:** Needs your verification
+- **Fix (2026-12-28):** Both findings fixed locally in `91fcd4f` at the owner's request; run `node --test` in `chat-server/`, then restart the backend. Not pushed or deployed. The entries below are the earlier history.
 - **Scope / acceptance criteria:** Workboard card `3d8dcf5f-67ad-4111-8315-500de9aeff53`: review every route/event against SECURITY.md, add missing allow/deny tests, run checks, preserve unrelated changes.
 - **Progress:** Review and tests complete; [matrix and findings](docs/AUTHORIZATION_REVIEW.md). Full backend suite: 14 pass plus 2 executing TODO reproductions of unresolved medium-severity authorization defects. No server behavior changed.
 - **Blocker:** The earlier missing Git author identity was resolved after owner confirmation: repository-local author/committer is spirtexc with the account's GitHub noreply Email, and both Git identity checks pass. Authorization sign-off still requires remediation of the two documented findings; this identity fix alone does not complete the review/remediation card.

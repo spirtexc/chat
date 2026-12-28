@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Security: a DM recipient can no longer download or re-share attachments from queued or rejected messages with a known file ID, including after the sender deletes their account (which previously also revealed the hidden messages). Sending from an expired account's open connection is rejected with a reply and does not revive it. Needs a backend restart. Commit: `91fcd4f`.
+
 - Stop all users sharing one rate limit behind the proxy, so one person's failed sign-ins or many open tabs no longer block everyone. Sign-in attempts are limited per client, signed-in requests per account (900/minute), and failed passwords per account (30 per 15 minutes). Needs a backend restart, which signs everyone out. Commit: `6bceb7e`.
 
 - Fix links pasted back to back showing as one link with one image; a repeated link now displays as often as posted (up to 20 embeds per message); line breaks in messages are kept. The message box is now multi-line: Enter sends, Shift+Enter adds a line, and a link pasted right after a link gets a space. Commit: `fcd3b28`.
