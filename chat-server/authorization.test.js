@@ -237,7 +237,7 @@ test('file ownership, deduplication, attachment forwarding and group/public acce
     } finally { sockets.forEach(s => s.disconnect()); await app.stop(); }
 });
 
-test('queued and rejected private attachments must remain inaccessible to recipient', { todo: 'Confirmed defect: userCanAccessFile ignores DM visibility' }, async () => {
+test('queued and rejected private attachments must remain inaccessible to recipient', async () => {
     const app = await startServer(); const sockets = [];
     try {
         const base = app.baseUrl; const admin = await adminLogin(base);
@@ -255,7 +255,7 @@ test('queued and rejected private attachments must remain inaccessible to recipi
     } finally { sockets.forEach(s => s.disconnect()); await app.stop(); }
 });
 
-test('inactive established socket must not revive account before lifecycle sweep', { todo: 'Confirmed defect: message:send refreshes activity before checking inactivity' }, async () => {
+test('inactive established socket must not revive account before lifecycle sweep', async () => {
     const app = await startServer({ ACCOUNT_INACTIVITY_MS: '500', LIFECYCLE_INTERVAL_MS: '60000' }); const sockets = [];
     try {
         const admin = await adminLogin(app.baseUrl); const a = await registered(app.baseUrl, admin, 'inactive_sender');
@@ -263,5 +263,46 @@ test('inactive established socket must not revive account before lifecycle sweep
         await new Promise(resolve => setTimeout(resolve, 650));
         const result = await send(socket, a, 'public', 'public', 'revive expired account');
         assert.equal(result.ok, false);
+        assert.equal((await request(app.baseUrl, '/api/chats', 'GET', a)).status, 401);
+        assert.equal((await signup(app.baseUrl, a.username, 'lifecycle-pass-1')).response.ok, false, 'account must stay deactivated');
+    } finally { sockets.forEach(s => s.disconnect()); await app.stop(); }
+});
+
+test('DM attachment access follows history: first contact, accept, forwarding and sender deletion', async () => {
+    const app = await startServer(); const sockets = [];
+    try {
+        const base = app.baseUrl; const admin = await adminLogin(base);
+        const a = await registered(base, admin, 'dm_alice'); const b = await registered(base, admin, 'dm_bob');
+        const c = await registered(base, admin, 'dm_carol');
+        const sa = await socketFor(base, a.token); sockets.push(sa);
+        const sb = await socketFor(base, b.token); sockets.push(sb);
+        const sc = await socketFor(base, c.token); sockets.push(sc);
+        const status = async (session, fileId) => (await request(base, '/api/files/' + fileId, 'GET', session)).status;
+        const firstId = await upload(base, a, Buffer.from('visible first contact'));
+        const queuedPayload = Buffer.from('queued until accepted');
+        const queuedId = await upload(base, a, queuedPayload);
+        assert.equal((await send(sa, a, b.userId, 'private', 'hello', firstId)).ok, true);
+        assert.equal((await send(sa, a, b.userId, 'private', 'later', queuedId)).pending, true);
+        assert.equal(await status(b, firstId), 200);
+        assert.equal(await status(a, queuedId), 200);
+        assert.equal(await status(b, queuedId), 403);
+        assert.equal((await send(sb, b, 'public', 'public', 'forward hidden', queuedId)).ok, false);
+        const dedup = await (await request(base, '/api/upload/init', 'POST', b, { filename: 'q.bin', size: queuedPayload.length,
+            hash: crypto.createHash('sha256').update(queuedPayload).digest('hex') })).json();
+        assert.equal(dedup.fileId, undefined);
+        assert.equal(await status(b, queuedId), 403, 'failed attempts must not widen access');
+        assert.equal((await request(base, '/api/dm-requests/' + a.userId + '/accept', 'POST', b)).status, 200);
+        assert.equal(await status(b, queuedId), 200);
+
+        const cFirst = await upload(base, a, Buffer.from('carol first'));
+        const cQueued = await upload(base, a, Buffer.from('carol queued'));
+        assert.equal((await send(sa, a, c.userId, 'private', 'hello', cFirst)).ok, true);
+        assert.equal((await send(sa, a, c.userId, 'private', 'later', cQueued)).pending, true);
+        assert.equal((await request(base, '/api/account', 'DELETE', a)).status, 200);
+        assert.equal(await status(c, cFirst), 200);
+        assert.equal(await status(c, cQueued), 403, 'deleting the sender must not reveal queued files');
+        assert.equal((await send(sc, c, 'public', 'public', 'forward hidden', cQueued)).ok, false);
+        const history = await (await request(base, '/api/messages?targetType=private&targetId=' + a.userId, 'GET', c)).json();
+        assert.deepEqual(history.map(message => message.fileId), [cFirst]);
     } finally { sockets.forEach(s => s.disconnect()); await app.stop(); }
 });

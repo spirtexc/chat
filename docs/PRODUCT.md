@@ -23,6 +23,24 @@
 
 - Users can attach uploaded files to chat messages. Files expire seven days after upload completion, are visibly marked `已過期`, and downloads return HTTP 410. Expired file bytes are included in protected weekly/monthly archive bundles.
 
+### Inline media and links
+
+`http`/`https` links in message text are clickable ([parser](../chat-ui/src/utils/media.js), [components](../chat-ui/src/components/MessageMedia.jsx)). Private, group and public chats share this rendering.
+
+| Content | Shown as |
+| --- | --- |
+| Link whose path ends in png, jpg, jpeg, gif, webp or avif | Inline image |
+| Link ending in mp4, webm, or mp3, wav, ogg, m4a, aac, flac, opus | Video or audio player |
+| YouTube `watch`, `youtu.be` or `shorts` link on an exact YouTube host with a valid video ID | `youtube-nocookie.com` player, no autoplay |
+| Uploaded image (also bmp) | Inline image, fetched when scrolled near |
+| Uploaded video (also m4v, mov, ogv) or audio | Play button; the whole file (up to 25 MiB) is downloaded before playback |
+
+Up to 20 links per message are embedded, repeats included. Links glued together are split at each inner `http(s)://`, unless punctuation such as `=`, `/`, `?` or `#` before it shows it belongs to the outer URL. Uploaded types are chosen by filename extension, and codec support depends on the browser; Download remains. Expired or missing files are not previewed. A linked embed that fails to load is hidden and its link remains; `http` media may be blocked on an `https` page. The request list in the sidebar still shows plain text.
+
+The message box is multi-line: Enter sends, Shift+Enter adds a line, and line breaks are displayed. One file can be attached at a time.
+
+The message list opens at the latest message and follows new content only while the reader is within 80 px of the bottom, or after the reader sends; otherwise the reading position is held ([scroll hook](../chat-ui/src/utils/useStickyScroll.js)).
+
 ## Current implementation versus intended behavior
 
 | Area | Current source behavior | Status / remaining gap |
@@ -32,8 +50,8 @@
 | Public chat | Public room is listed; authenticated users can send messages to the public target. Public messages are emitted to all connected sockets. | Prototype behavior implemented with durable identities/history in local source; moderation, public deployment and production abuse controls remain absent. |
 | Groups | Authenticated user can create a group; any group member can add another existing user by exact username or `#userId`. Group history/send is membership-checked and messages are routed to group rooms. | Basic behavior implemented; group roles/admin-only invitation controls are not implemented. Account invitation codes and the separate DM-request lifecycle are implemented; any-member group invitation remains the agreed policy. |
 | Private chat and lookup | Authenticated exact username/`#userId` lookup returns active users. Private first-contact messages create a pending request; accept reveals queued messages, reject blocks future delivery with generic failure text. | Implemented with five queued-message maximum; relationship state persists in chat SQLite. |
-| Messaging and realtime | Authenticated socket sender is checked against payload; target type, group membership, content length, session, and message rate are checked. Messages are durably committed before acknowledgement; UI also polls every two seconds. | Partial: route/event authorization review is complete, but two confirmed authorization findings remain unresolved (see [review](AUTHORIZATION_REVIEW.md)); broader adversarial concurrency/data review and live durable cutover remain open. |
-| File sharing | Authenticated chunk upload enforces 25 MiB max, exact chunk lengths, ownership, quotas and stale cleanup; completion verifies size/hash. Completed files expire after seven days, are marked expired in message metadata, and are compressed into admin-only archive bundles. | Retention/archive lifecycle implemented; upload client supplies bearer headers on init/chunk/complete. Committed file metadata survives restart; backend-confirmed missing status persists and disables download links. Known gap: queued/rejected DM attachments can be accessed with a known file ID; see [authorization findings](AUTHORIZATION_REVIEW.md). |
+| Messaging and realtime | Authenticated socket sender is checked against payload; target type, group membership, content length, session, and message rate are checked. Messages are durably committed before acknowledgement; UI also polls every two seconds. | Partial: the two findings from the route/event authorization review are fixed in source (see [review](AUTHORIZATION_REVIEW.md)); broader adversarial concurrency/data review and live durable cutover remain open. |
+| File sharing | Authenticated chunk upload enforces 25 MiB max, exact chunk lengths, ownership, quotas and stale cleanup; completion verifies size/hash. Completed files expire after seven days, are marked expired in message metadata, and are compressed into admin-only archive bundles. | Retention/archive lifecycle implemented; upload client supplies bearer headers on init/chunk/complete. Committed file metadata survives restart; backend-confirmed missing status persists and disables download links. Attachment access follows message visibility, so queued/rejected DM attachments are not available to the recipient. |
 | Realtime account events | `user:login` notifies existing same-account tabs after successful login; `user:expired` notifies that account before inactivity/manual deactivation disconnects its sockets. Client refreshes lists or clears the expired session. `message:new` and `chat:update` remain present. | Implemented as private, live-only notifications, not global online presence or replay. Token expiry/logout remain separate. See [event contracts](API.md#connection-and-events). |
 | Persistence | Identity/chat data use separate project-contained SQLite files with consistent verified backups; sessions/interrupted uploads remain in memory. | Local implementation verified in disposable roots, not activated on the existing preview. Admin backup setup and controlled cutover remain separate; archive bundles are not full snapshots. |
 | Deployment | Server defaults to loopback; Vite proxies API/socket traffic. A tailnet-only Tailscale Serve setup is recorded in [HANDOFF.md](../HANDOFF.md). | Development-only. Do not expose publicly; HTTPS/WSS ingress alone does not close application and persistence blockers. |

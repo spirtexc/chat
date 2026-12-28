@@ -4,6 +4,30 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Separate rate limits per user
+
+- **Status:** Needs your verification (implemented locally; server tests not yet run; not pushed or deployed).
+- **Problem:** Behind Tailscale Serve and Vite, all users shared one request and login limit.
+- **Acceptance criteria:** One client's failed sign-ins do not block others; forged forwarded addresses give no new budget to remote users; signed-in users have their own request budget; brute force stays bounded per account.
+- **How to verify:** `node --test rate-limit.test.js rate-limit-server.test.js security.test.js` in `chat-server/`; after restart, fail sign-in repeatedly on one device and sign in from another.
+- **Commit:** `6bceb7e`.
+
+### Chat scrolling and multiple GIFs
+
+- **Status:** Needs your verification (implemented locally; not pushed or deployed).
+- **Reports (owner):** Scrolling up to read history jumps back to the last message; with 2–3 GIFs only the first shows.
+- **Acceptance criteria:** Opening or switching a chat shows the latest message. While reading older messages the position stays put through background refreshes, new messages and loading media; your own send goes to the bottom. Every posted link is its own link and embed, including links pasted with no separator and repeats; URLs inside another URL (`?url=https://...`) stay one link.
+- **How to verify:** Scroll up in a long chat and wait; paste two Giphy links one after the other and send.
+- **Commits:** `ae55cf1` (scrolling), `fcd3b28` (links).
+
+### Play images, video, audio and YouTube links inside chat
+
+- **Status:** Needs your verification (implemented locally; not pushed or deployed).
+- **Request (owner):** Linked GIFs/WebP, YouTube links and uploaded files such as `intro_edited.mp4` "should be playable directly".
+- **Behavior / acceptance criteria:** Direct `http`/`https` image, mp4/webm and audio links show inline; YouTube watch, `youtu.be` and Shorts links show a `youtube-nocookie.com` player without autoplay. The original link and surrounding text stay; other links are ordinary links. Uploaded images show when scrolled near; uploaded video/audio load and play after pressing Play; Download remains. Uploaded SVG/HTML are never shown inline. File authorization is unchanged. Same behavior in private, group and public chats, for own and received messages, including narrow screens.
+- **How to verify:** Send the four examples from your screenshot (Giphy WebP, Giphy GIF, YouTube link, MP4 upload), from both sides, on desktop and phone. Uploaded files older than seven days have expired and will not play.
+- **Commit:** `9ab64e1`.
+
 ### Per-user SFTP using chat website accounts
 
 - **Status:** In progress (owning-lane activity/expiry repair implemented and checked; independent re-review of the new SSH/SFTP gateway remains required before owner verification or activation).
@@ -149,7 +173,8 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### HTTP and Socket.IO authorization review
 
-- **Status:** Blocked
+- **Status:** Needs your verification
+- **Fix (2026-12-28):** Both findings fixed locally in `91fcd4f` at the owner's request; run `node --test` in `chat-server/`, then restart the backend. Not pushed or deployed. The entries below are the earlier history.
 - **Scope / acceptance criteria:** Workboard card `3d8dcf5f-67ad-4111-8315-500de9aeff53`: review every route/event against SECURITY.md, add missing allow/deny tests, run checks, preserve unrelated changes.
 - **Progress:** Review and tests complete; [matrix and findings](docs/AUTHORIZATION_REVIEW.md). Full backend suite: 14 pass plus 2 executing TODO reproductions of unresolved medium-severity authorization defects. No server behavior changed.
 - **Blocker:** The earlier missing Git author identity was resolved after owner confirmation: repository-local author/committer is spirtexc with the account's GitHub noreply Email, and both Git identity checks pass. Authorization sign-off still requires remediation of the two documented findings; this identity fix alone does not complete the review/remediation card.

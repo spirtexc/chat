@@ -26,6 +26,8 @@ To stop either service, stop its terminal process. For the new durable source a 
 
 Login rejections and generic login-handler errors are written to the backend terminal with an `[AUTH]` prefix. Logs record the failure category, not usernames, passwords, or session tokens. The login rate-limit rejection is logged the same way.
 
+Rate limits are per client address or account ([details](API.md)); restarting the backend clears them. Behind Tailscale Serve the client address comes from `X-Forwarded-For`. Leave `xfwd` off in the Vite proxy: with it on, the last entry is loopback and all users share one budget again.
+
 Useful UI commands from `chat-ui/`:
 
 ```sh

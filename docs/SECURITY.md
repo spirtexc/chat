@@ -1,6 +1,6 @@
 # Security status
 
-This remains a prototype and is **not ready for public hosting**. Local source now uses dual SQLite; the existing preview remains memory-only pending controlled cutover. Independent data/security review remains pending. Configure `CORS_ORIGINS` for exact frontend origins; defaults are local Vite origins only.
+This remains a prototype and is **not ready for public hosting**. Current source persists identity and chat data in two SQLite databases; sessions stay in memory. The operator reports that the running copy was started from this source with SQLite (not verified from this repository). Independent data/security review remains pending. Configure `CORS_ORIGINS` for exact frontend origins; defaults are local Vite origins only.
 
 ## Findings and progress
 
@@ -17,6 +17,11 @@ This remains a prototype and is **not ready for public hosting**. Local source n
 - **Administrator surface:** a separate `/admin` page and API use a separate credential and token. In the current deployment, Vite and the backend bind to loopback and Tailscale Serve is tailnet-only; this is a deployment boundary, not a general network ACL for arbitrary hosting.
 - **Unbounded upload metadata/chunks:** metadata is capped at 25 MB, chunk bodies at 1 MB with exact expected sizes, indexes/sequences are checked, SHA-256 and assembled size are verified, duplicate/concurrent chunks are rejected, upload actions require the owner, active upload quotas are enforced, and stale/unresumable temp data is cleaned.
 - **Unsafe downloaded content:** file responses use `application/octet-stream` and a sanitized attachment filename.
+- **Inline media:** message text is rendered as React text and `http`/`https` anchors, never as HTML. Links with embedded credentials are not embedded; YouTube hosts are matched exactly and the video ID is validated. Uploaded previews reuse the authorized `GET /api/files/:fileId` request (bearer header, no token in URLs, files not public) and a blob URL that is revoked when the message is unmounted. The blob type comes from an image/video/audio allowlist, so uploaded SVG and HTML are not rendered.
+
+### Privacy note: external embeds
+
+Viewing a chat makes the viewer's browser contact Giphy, YouTube or whatever host a message links to, without a click. That host, chosen by the message sender, sees the viewer's IP address, browser details and request time. Images are requested without a referrer; the YouTube frame, and normally linked video/audio, send the chat site's origin (not the page path). A sender can also point an embed at an address on the viewer's own network, causing a plain GET from their browser. There is no setting to turn automatic embeds off and no media proxy.
 
 ## Remaining TODOs and verification plan
 
@@ -26,12 +31,12 @@ These items remain open. Do not expose the app publicly until the applicable ite
 
 - [x] **Restrict CORS for HTTP and Socket.IO** to configured frontend origins; local Vite origins are the default. Credentials remain disabled.
   - Verify: requests from an allowed origin succeed; an untrusted origin is rejected for both HTTP and websocket handshake, including preflight.
-- [x] **Add initial rate limits and input limits** for login and API requests, JSON body size, and Socket.IO message rate. Limits are process-memory/IP-based and need shared storage or trusted-ingress enforcement for multi-instance/proxied deployments.
+- [x] **Add initial rate limits and input limits** for login and API requests, JSON body size, and Socket.IO message rate. Limits are process-memory and need shared storage for multi-instance deployments. Keys and budgets: [API](API.md). Forwarded client addresses rely on the Tailscale Serve -> Vite (loopback) -> backend (loopback) chain: Tailscale Serve replaces `X-Forwarded-For` with the source address ([`addProxyForwardedHeaders`](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go), upstream `main`, not checked against the installed version) and the Vite proxy passes it unchanged. Processes on the host itself (or an SSH tunnel to it) can forge the header and get new per-client budgets; the per-account failed-password cap still applies to them. A different ingress, or enabling Vite `xfwd`, needs this re-checked. Known trade-offs: someone with three or more client addresses can lock an account or the administrator sign-in for 15 minutes; a device using both its Tailscale IPv4 and IPv6 addresses has two client budgets.
   - Verify: repeated login attempts and oversized/invalid request bodies are throttled/rejected; legitimate requests still work.
 - [x] **Close open account creation.** New accounts require a valid, unexpired, single-use invitation; user capacity is two active codes. Admins create invites through the separate admin API.
   - Verify: missing/expired/reused codes, concurrent redemption, capacity, expiry slot return, and inviter deletion are covered in `lifecycle.test.js`.
 - [x] **Complete authorization review** for every HTTP route and Socket.IO event. The [route/event matrix and findings](AUTHORIZATION_REVIEW.md) cover all 25 declared routes and registered socket handlers; expanded tests cover role separation, revoked tokens, identity scoping, DM decisions, upload completion, deduplication and attachment access.
-- [ ] **Remediate authorization findings:** queued/rejected DM attachments remain downloadable with a known ID, and established sockets refresh inactivity before checking the deadline. Both medium-severity findings have executing TODO regression tests; authorization sign-off remains blocked.
+- [x] **Remediate authorization findings** (`91fcd4f`; server integration tests still to be run): attachment access follows DM message visibility, and a send on an expired account is rejected without refreshing activity. See [review](AUTHORIZATION_REVIEW.md).
   - Verify: add negative tests using two or more users: forged sender, non-member group read/send/invite, unrelated private read/send, revoked/expired token, and guessed file IDs all fail; legitimate participants succeed.
 
 ### P1 — data integrity and account/session safety
@@ -84,7 +89,7 @@ The user chat shell now requires a successful initial server token check rather 
 
 ## Durable local implementation boundary
 
-Dual SQLite and full snapshot/restore are implemented and isolated-tested, not active on the old preview. DELETE/FULL attached commits serialize with filesystem maintenance; settings require administrator authentication and atomic audit/revision validation. Corruption, missing database halves, unknown schemas and pair/generation mismatches fail closed. Backups include password hashes, invitation codes and retained message/file data; protect them as private. Destination is project-contained, not arbitrary filesystem access. There is no at-rest encryption or multi-instance guarantee. Aborted async HTTP writers keep their gate hold until work settles, then roll back without leaking cache mutations into later writes. See [storage design](STORAGE_DESIGN.md) and [executed evidence](STORAGE_VERIFICATION.md). Existing two authorization TODO defects are not repaired or counted as passing by this work.
+Dual SQLite and full snapshot/restore are implemented and isolated-tested, DELETE/FULL attached commits serialize with filesystem maintenance; settings require administrator authentication and atomic audit/revision validation. Corruption, missing database halves, unknown schemas and pair/generation mismatches fail closed. Backups include password hashes, invitation codes and retained message/file data; protect them as private. Destination is project-contained, not arbitrary filesystem access. There is no at-rest encryption or multi-instance guarantee. Aborted async HTTP writers keep their gate hold until work settles, then roll back without leaking cache mutations into later writes. See [storage design](STORAGE_DESIGN.md) and [executed evidence](STORAGE_VERIFICATION.md).
 
 ## Local SFTP integration (not activated / not launch approval)
 
