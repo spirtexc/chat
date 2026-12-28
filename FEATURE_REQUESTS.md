@@ -4,6 +4,14 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Chat scrolling and multiple GIFs
+
+- **Status:** Needs your verification (implemented locally; not pushed or deployed).
+- **Reports (owner):** Scrolling up to read history jumps back to the last message; with 2–3 GIFs only the first shows.
+- **Acceptance criteria:** Opening or switching a chat shows the latest message. While reading older messages the position stays put through background refreshes, new messages and loading media; your own send goes to the bottom. Every posted link is its own link and embed, including links pasted with no separator and repeats; URLs inside another URL (`?url=https://...`) stay one link.
+- **How to verify:** Scroll up in a long chat and wait; paste two Giphy links one after the other and send.
+- **Commits:** `ae55cf1` (scrolling), `fcd3b28` (links).
+
 ### Play images, video, audio and YouTube links inside chat
 
 - **Status:** Needs your verification (implemented locally; not pushed or deployed).

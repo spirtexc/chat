@@ -35,7 +35,11 @@
 | Uploaded image (also bmp) | Inline image, fetched when scrolled near |
 | Uploaded video (also m4v, mov, ogv) or audio | Play button; the whole file (up to 25 MiB) is downloaded before playback |
 
-Up to eight distinct links per message are embedded. Uploaded types are chosen by filename extension, and codec support depends on the browser; Download remains. Expired or missing files are not previewed. A linked embed that fails to load is hidden and its link remains; `http` media may be blocked on an `https` page. The request list in the sidebar still shows plain text.
+Up to 20 links per message are embedded, repeats included. Links glued together are split at each inner `http(s)://`, unless punctuation such as `=`, `/`, `?` or `#` before it shows it belongs to the outer URL. Uploaded types are chosen by filename extension, and codec support depends on the browser; Download remains. Expired or missing files are not previewed. A linked embed that fails to load is hidden and its link remains; `http` media may be blocked on an `https` page. The request list in the sidebar still shows plain text.
+
+The message box is multi-line: Enter sends, Shift+Enter adds a line, and line breaks are displayed. One file can be attached at a time.
+
+The message list opens at the latest message and follows new content only while the reader is within 80 px of the bottom, or after the reader sends; otherwise the reading position is held ([scroll hook](../chat-ui/src/utils/useStickyScroll.js)).
 
 ## Current implementation versus intended behavior
 

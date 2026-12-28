@@ -4,6 +4,10 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Fix links pasted back to back showing as one link with one image; a repeated link now displays as often as posted (up to 20 embeds per message); line breaks in messages are kept. The message box is now multi-line: Enter sends, Shift+Enter adds a line, and a link pasted right after a link gets a space. Commit: `fcd3b28`.
+
+- Fix chat history jumping back to the latest message while reading older ones. Opening a chat starts at the latest message; new messages follow only when already near the bottom or when you send. Commit: `ae55cf1`.
+
 - Show and play media inside chat messages: linked images/GIF/WebP, mp4/webm and audio files, YouTube videos (privacy-enhanced embed, no autoplay) and uploaded image/video/audio files, keeping the link or Download. Other web links are now clickable. Uploaded files are still fetched with the signed-in user's authorization header; no server change. Linked media makes the viewer's browser contact the linked host. Commit: `9ab64e1`.
 
 - Repair lost SFTP activity/false expiry using a pinned-ssh2 gateway, single-use upstream credentials and per-request durable begin/finish arbitration; preserve successful stat activity across immediate disconnect and 900-ms supervisor pause, and never purge from cached deadlines. Both gateway and SFTPGo retain independent monotonic guardians. Focused real-protocol/storage/persistence/lifecycle/backup checks 44/44 pass; adapted original activity/guardian repros pass in the owning lane. Independent security re-review of the new boundary and owner verification remain pending; no live activation, public exposure, push or release. Commit: `100c1df`.
