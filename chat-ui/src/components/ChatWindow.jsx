@@ -15,6 +15,13 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
     scrollToBottom();
   }, [messages, uploadProgress]);
 
+  // Media gets its height after loading; stay at the bottom if we were there.
+  const keepBottom = (event) => {
+    const area = event.currentTarget;
+    const distance = area.scrollHeight - area.scrollTop - area.clientHeight;
+    if (distance <= event.target.offsetHeight + 120) area.scrollTop = area.scrollHeight;
+  };
+
   if (!activeChat) {
     return (
       <div className="chat-window empty">
@@ -73,7 +80,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
         </div>
       </header>
 
-      <div className="messages-area">
+      <div className="messages-area" onLoadCapture={keepBottom} onLoadedMetadataCapture={keepBottom}>
         {messages.map(msg => (
           <MessageBubble
             key={msg.id}
@@ -110,6 +117,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
           display: flex;
           flex-direction: column;
           height: 100%;
+          min-width: 0;
           background: var(--bg-primary);
           position: relative;
         }

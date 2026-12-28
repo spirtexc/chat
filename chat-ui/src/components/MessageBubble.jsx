@@ -1,10 +1,17 @@
 import { useMemo } from 'react';
 import { authService } from '../services/auth';
+import { embedsFor, splitLinks, uploadedMedia } from '../utils/media';
+import { LinkEmbed, UploadedMedia } from './MessageMedia';
 
 export default function MessageBubble({ message, isOwn, senderName }) {
   const time = useMemo(() => {
     return new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }, [message.timestamp]);
+
+  const segments = useMemo(() => splitLinks(message.content), [message.content]);
+  const embeds = useMemo(() => embedsFor(segments), [segments]);
+  const fileAvailable = !!message.fileId && !message.fileMissing && !message.fileExpired;
+  const fileMedia = fileAvailable ? uploadedMedia(message.fileName) : null;
 
   const handleDownload = async (e) => {
     e.stopPropagation(); // Prevent bubbling if needed
@@ -21,10 +28,12 @@ export default function MessageBubble({ message, isOwn, senderName }) {
 
   return (
     <div className={`message-row ${isOwn ? 'own' : 'other'}`}>
-      <div className="message-content">
+      <div className={`message-content ${fileMedia || (!message.fileId && embeds.length) ? 'has-media' : ''}`}>
         {!isOwn && <div className="sender-name">{senderName || message.senderId}</div>}
         <div className={`bubble ${message.sendFailed ? 'failed' : ''}`}>
           {message.fileId ? (
+            <>
+            {fileMedia && <UploadedMedia key={message.fileId} fileId={message.fileId} fileName={message.fileName} media={fileMedia} />}
             <div className="file-attachment">
               <div className="file-icon">📄</div>
               <div className="file-details">
@@ -40,7 +49,15 @@ export default function MessageBubble({ message, isOwn, senderName }) {
                 </a>}
               </div>
             </div>
-          ) : (message.content || (message.sendFailed ? '訊息未發送' : ''))}
+            </>
+          ) : message.content ? (
+            <>
+              {segments.map((segment, index) => segment.type === 'link'
+                ? <a key={index} className="message-link" href={segment.value} target="_blank" rel="noopener noreferrer">{segment.value}</a>
+                : segment.value)}
+              {embeds.map(media => <LinkEmbed key={media.src} media={media} />)}
+            </>
+          ) : (message.sendFailed ? '訊息未發送' : '')}
           {message.sendFailed && <span className="send-failed" title={message.sendError || message.error}>❗</span>}
         </div>
         <div className="timestamp">{time}</div>
@@ -71,6 +88,24 @@ export default function MessageBubble({ message, isOwn, senderName }) {
           align-items: flex-end;
         }
 
+        .message-content { min-width: 0; }
+        .message-content.has-media { width: min(70%, 440px); }
+        .message-content.has-media .bubble { width: 100%; }
+
+        @media (max-width: 480px) {
+          .message-content { max-width: 85%; }
+          .message-content.has-media { width: 85%; }
+        }
+
+        .message-link { color: inherit; text-decoration: underline; }
+        .media-image, .media-video, .media-frame, .media-audio { display: block; max-width: 100%; margin: 0.5rem 0; border: 0; border-radius: 8px; }
+        .media-image, .media-video { height: auto; max-height: 360px; }
+        .media-video, .media-audio, .media-frame { width: 100%; }
+        .media-frame { aspect-ratio: 16 / 9; }
+        .uploaded-media { margin-bottom: 0.5rem; }
+        .media-load { padding: 0.5rem 0.9rem; font-size: 0.85rem; background: var(--bg-secondary); }
+        .media-status { font-size: 0.8rem; opacity: 0.85; }
+
         .sender-name {
           font-size: 0.75rem;
           color: var(--text-secondary);
@@ -85,6 +120,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
           color: var(--text-primary);
           line-height: 1.4;
           word-break: break-word;
+          overflow-wrap: anywhere;
         }
 
         .own .bubble {
@@ -113,6 +149,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
         .file-details {
             display: flex;
             flex-direction: column;
+            min-width: 0;
         }
 
         .file-name {
