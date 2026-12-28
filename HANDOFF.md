@@ -1,10 +1,10 @@
 # Project handoff: Chat app
 
-Updated: 2026-10-16
+Updated: 2026-10-19 (working-tree review only; runtime observations below remain dated 2026-10-16)
 
 ## What this is
 
-A prototype React/Vite chat UI and Node/Express + Socket.IO server. The UI supports public, group, and private chats, username/password login with auto-registration, bearer-token sessions, and chunked file uploads. Start with the [project guide](README.md); detailed behavior and interfaces are in `docs/`.
+A prototype React/Vite chat UI and Node/Express + Socket.IO server. The UI supports public, group, and private chats, username/password login with invitation-required registration, bearer-token sessions, and chunked file uploads. Start with the [project guide](README.md); detailed behavior and interfaces are in `docs/`.
 
 ## Current location and files
 
@@ -17,6 +17,10 @@ A prototype React/Vite chat UI and Node/Express + Socket.IO server. The UI suppo
 - Git was reconnected after metadata repair. The working branch is `ChatFile`; the last observed remote refs were `origin/ChatFile` and `origin/ChatFile+Host` at `cb14eb3`, and `main` / `origin/main` at `a7c618f`. Local guide and documentation commits have not been pushed; inspect current refs before publishing.
 - The working tree has uncommitted changes to `FEATURE_REQUESTS.md`, package manifests/lockfiles, and UI files. The project-guide commits are already in local history. Inspect and preserve the existing changes before staging or pushing; this handoff update does not include them.
 - The previously recorded `/tmp/chat-git-metadata-backup-20261016` path is not present now. Earlier `git fsck` output reportedly included dangling commits with missing trees outside fetched branch history; that finding has not been rechecked. Do not garbage-collect unreachable objects until local history is reviewed.
+
+## Working-tree reconciliation — 2026-10-19
+
+[Review inventory and check results](docs/WORKING_TREE_REVIEW.md) classify the existing manifest/lockfile, upload-client, line-ending, and authorization-review changes. Existing code and lockfiles were preserved; only documentation was reconciled. No commit, push, deployment, service restart, or Tailscale change was performed. Lifecycle work remains awaiting user verification; the authorization review is complete but its two findings remain unresolved. Historical Git/runtime observations below were not refreshed by this review.
 
 ## Runtime
 
@@ -52,7 +56,7 @@ Dependencies were installed in both subprojects using `npm ci --ignore-scripts -
 
 Several foundational controls were added locally: salted password hashing, bearer-token authentication for protected HTTP routes and Socket.IO, sender/room authorization, exact-origin CORS, initial rate/input limits, and upload size/integrity/ownership controls. The current status and verification are maintained in [Security](docs/SECURITY.md); do not rely on this handoff as the detailed security inventory.
 
-Important launch blockers remain: open auto-registration, incomplete full authorization/concurrency review, JavaScript-readable `localStorage` token, process-memory sessions and application data, no durable storage/backup-restore process, and deployment hardening/monitoring. Do not use sensitive data or expose through Tailscale Funnel/public hosting until the relevant blockers in `docs/SECURITY.md` are resolved.
+Important launch blockers remain: two unresolved authorization findings (the route/event review is complete), broader concurrency/security review, JavaScript-readable `localStorage` token, process-memory sessions and application data, no durable storage/backup-restore process, and deployment hardening/monitoring. Do not use sensitive data or expose through Tailscale Funnel/public hosting until the relevant blockers in `docs/SECURITY.md` are resolved.
 
 ## Invitation copying/filter/sort activation pending
 

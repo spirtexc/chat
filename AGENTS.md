@@ -38,6 +38,13 @@ Do not say a change is committed, pushed, or released without a real Git commit,
 
 ## Local Git, changelog, and GitHub Releases
 
+### Workboard synchronization is part of delivery
+
+- For tracked requests, read the corresponding Workboard card before starting/resuming and use its ID in delegated task briefs. The parent owns card synchronization across direct chat, native child work and scheduled workers.
+- Record confirmed owner decisions, implementation commits, actual verification results, changed blockers and remaining work on the card in the same work unit. Updating FEATURE_REQUESTS.md, HANDOFF.md or chat alone is not sufficient. Supersede stale unanswered questions explicitly; find existing cards before idempotently creating missing cards.
+- Before reporting completion or handing off/waiting, read back changed cards and verify their stored evidence/status. If card tools are unavailable or fail, state the exact unsynchronized card/result and retry on continuation; never claim synchronization succeeded.
+- Preserve the distinction between implemented, independently checked, awaiting owner verification, activated and released. Do not mark Done without the relevant outcome. This workflow rule is not an automatic enforcement hook.
+
 - Keep the user's request and status in `FEATURE_REQUESTS.md`; write completed user-facing changes in `CHANGELOG.md` with the relevant short Git commit hash.
 - Make a local Git commit for a completed, reviewable unit of work when the repository is a valid Git checkout. Put its actual short hash in the changelog. Never invent a hash.
 - Batch eligible work into **one GitHub Release per day**, only on days with changes. The release notes summarize that day's changes and cite the commit hashes. Do not create empty daily releases.

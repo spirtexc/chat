@@ -1,3 +1,5 @@
+import { authService } from './auth';
+
 const CHUNK_SIZE = 1024 * 1024; // 1MB chunks
 
 async function calculateHash(file) {
@@ -12,18 +14,16 @@ export const uploadService = {
         try {
             // 1. Calculate Hash
             const hash = await calculateHash(file);
-            console.log(`[UPLOAD] File hash: ${hash}`);
 
             // 2. Init Upload
             const initRes = await fetch('/api/upload/init', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...authService.getAuthHeaders() },
                 body: JSON.stringify({
                     filename: file.name,
                     size: file.size,
                     mime: file.type,
                     hash,
-                    userId
                 })
             });
 
@@ -45,6 +45,7 @@ export const uploadService = {
 
                 const chunkRes = await fetch(`/api/upload/chunk?uploadId=${uploadId}&chunkIndex=${i}`, {
                     method: 'POST',
+                    headers: authService.getAuthHeaders(),
                     body: chunk
                 });
 
@@ -57,7 +58,7 @@ export const uploadService = {
             // 4. Complete
             const completeRes = await fetch('/api/upload/complete', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...authService.getAuthHeaders() },
                 body: JSON.stringify({ uploadId })
             });
 

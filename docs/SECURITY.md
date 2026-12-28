@@ -30,7 +30,8 @@ These items remain open. Do not expose the app publicly until the applicable ite
   - Verify: repeated login attempts and oversized/invalid request bodies are throttled/rejected; legitimate requests still work.
 - [x] **Close open account creation.** New accounts require a valid, unexpired, single-use invitation; user capacity is two active codes. Admins create invites through the separate admin API.
   - Verify: missing/expired/reused codes, concurrent redemption, capacity, expiry slot return, and inviter deletion are covered in `lifecycle.test.js`.
-- [ ] **Complete authorization review** for every HTTP route and Socket.IO event. Initial tests cover forged senders, private/group delivery and reads, non-member invites, upload ownership, guessed file access, logout, and expiry; the remaining route/event matrix still needs review.
+- [x] **Complete authorization review** for every HTTP route and Socket.IO event. The [route/event matrix and findings](AUTHORIZATION_REVIEW.md) cover all 25 declared routes and registered socket handlers; expanded tests cover role separation, revoked tokens, identity scoping, DM decisions, upload completion, deduplication and attachment access.
+- [ ] **Remediate authorization findings:** queued/rejected DM attachments remain downloadable with a known ID, and established sockets refresh inactivity before checking the deadline. Both medium-severity findings have executing TODO regression tests; authorization sign-off remains blocked.
   - Verify: add negative tests using two or more users: forged sender, non-member group read/send/invite, unrelated private read/send, revoked/expired token, and guessed file IDs all fail; legitimate participants succeed.
 
 ### P1 — data integrity and account/session safety
@@ -39,6 +40,7 @@ These items remain open. Do not expose the app publicly until the applicable ite
   - Verify: altered/missing/duplicate/oversized chunks fail without publishing a file; valid upload/download round-trips with matching size/hash; abandoned uploads are cleaned.
 - [ ] **Choose session storage and browser token handling.** Current sessions are in server memory and the browser uses `localStorage`; define restart behavior, revocation, and XSS exposure tradeoffs. Prefer an HttpOnly Secure SameSite cookie if the deployment model supports it, with CSRF protections as needed.
   - Verify: logout/revocation invalidates HTTP and established socket sessions; expiry is enforced; restart behavior matches the chosen design; browser storage matches the security decision.
+  - Decision proposal: [cookie/CSRF alternatives, migration contract and owner questions](SESSION_SECURITY_DESIGN.md). Restart logout is decided; browser/deployment questions remain. No cookie migration yet.
 - [ ] **Activate reviewed durable application storage** with durable storage and define migrations, backup/restore, retention, and uploaded-file cleanup.
   - Verify: restart preserves expected users/messages/groups/files; backup restore is exercised; orphaned file/temp cleanup is checked.
 
@@ -49,7 +51,6 @@ These items remain open. Do not expose the app publicly until the applicable ite
 
 Local hardening now validates loopback listener/ports/origins, removes the machine-specific default origin, supports an external admin hash path, strips identifying/debug log details, and supplies a non-sensitive liveness probe. See [operational readiness and recovery limits](DEPLOYMENT_READINESS.md). Full readiness remains blocked on durable storage/restore, session decisions, actual TLS/WSS verification, and operator monitoring/alert setup; no deployment performed.
 
-
 - [ ] **Configure deployment security:** HTTPS/WSS, environment-based origins and secrets, non-debug error handling, safe logs, monitoring/alerting, backups, and recovery steps.
   - Verify: deployment rejects plaintext external traffic where applicable; secrets are not in source/logs; error responses expose no internals; restore and incident steps are documented.
 - [ ] **Run a full security review** of dependencies, data flows, authorization, privacy, and deployment configuration; resolve findings and document residual risks.
@@ -59,10 +60,13 @@ Local hardening now validates loopback listener/ports/origins, removes the machi
 
 Deployment-hardening checks on 2026-10-19: focused operations tests 2/2 passed; full isolated serial backend suite 16 passes plus the same 2 executing failing authorization TODO reproductions (18 total, exit 0). Syntax checks passed. [Commands, runtime-inspection results and unverified gates](DEPLOYMENT_READINESS.md#verification-performed). No deployment, UI test, complete restore, live TLS/WSS or alert-delivery verification performed.
 
+Latest working-tree reconciliation: 2026-10-19; [inventory, detailed results, and limits](WORKING_TREE_REVIEW.md). On Node v24.21.0, the full suite in a temporary copied backend passed serially with **14 passes and 2 executing failing TODO reproductions** (`npm test -- --test-concurrency=1 --test-reporter=tap`, 13.30s). An initial concurrent run reported unexpected failures and hung; it was stopped along with only its isolated child processes. The focused retry passed; the serial result does not establish concurrent-run reliability. Frontend build passed (Vite 7.3.7); full lint failed with 277 errors, and source-only ESLint failed with 6 errors. Syntax checks for server and authorization tests passed. No dependency audit or browser verification was performed.
 
-Last checked: 2026-10-18.
+Earlier authorization-review results below are retained for provenance. Frontend results below are historical from 2026-10-18; the current rerun results above supersede them.
 
-- `npm test` in `chat-server/`: **11 tests pass**, including invite concurrency/expiry/capacity, DM request states/caps, account deletion/restore and socket/session revocation, automatic inactivity deletion, file expiry/download errors, active-upload protection, archive retry/weekly/monthly bundling, and the existing security/upload suite.
+- `npm test` in `chat-server/`: **16 tests: 14 pass, 2 TODO reproductions fail their secure-behavior assertions**, no other failures (8.32s). TODOs are not skipped: hidden attachment downloads return 200 instead of 403, and an inactive socket send returns `ok: true`. Exit 0 reflects Node TODO semantics, not a clean security review.
+- `node --test chat-server/authorization.test.js` from repository root: 3 pass, 2 failing TODO reproductions (3.67s).
+- `node --check authorization.test.js` in `chat-server/`: passes.
 - `node --check server.js` in `chat-server/`: passes.
 - `npm run build` in `chat-ui/`: passes.
 - Targeted ESLint on `src/App.jsx`, `src/main.jsx`, `src/components/Admin.jsx`, and `src/components/MessageBubble.jsx`: passes.

@@ -18,7 +18,6 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Activity repair:** `100c1df`; 44/44 focused tests pass (zero skips/failures/TODOs). Pinned maintained ssh2 gateway mediates SFTPGo requests; bounded begin/finish admissions arbitrate with lifecycle expiry, durable success precedes client acknowledgement, and cached deadlines never authorize purge. Real regressions preserve acknowledged bytes after stat at old deadline minus 200 ms plus disconnect, with/without a 900-ms supervisor pause; eventual true inactivity still purges. Independent re-review pending; no live activation.
 - **Implementation:** `ac0b689` (local source), exact committed extraction 29/29 focused protocol/backup/storage checks and frontend build/scoped lint pass with installed dependency reuse. Operator must select dedicated unprivileged identity/restart setup and review the documented expiry-outage behavior.
 
-
 ### Backup location preview and configurable archive filename
 
 - **Status:** Needs your verification (local implementation; independent review and isolated browser acceptance complete; owner verification/live activation pending).
@@ -45,20 +44,14 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Verification:** Bash／Node 語法與隔離 stub 路徑驗證；Windows 實機未驗證（此主機無 cmd.exe）。未安裝依賴、未啟動真服務、未推送／部署／發布。請確認啟動檔使用方式；先前文件提交 `75afc89`。
 
 
+### Invitation row copy, unusable filter and column sorting
 
-### Durable storage and backup/restore
+- **Status:** In progress
+- **Board:** `f1038a75-4ed1-4918-8343-6d94f3441509` on `chat-website-readiness`.
+- **Behavior / acceptance criteria:** Clicking a masked token copies the full original invitation code, including older rows retained in the current process. Keep full values out of the table/list response and fetch on demand under existing admin authentication, with explicit copy success/failure feedback. Rename the default-off toggle to Show unusable codes; default list contains active codes only, enabling it also shows expired/redeemed/revoked entries. Every invitation table header toggles ascending/descending sorting for its field, with correct numeric timestamps and visible/accessibility sort direction. Preserve generation/batch copying and five-second feedback behavior.
+- **Scope / runtime boundary:** Existing React/CSS; no library needed. Historical full-code copy needs a new authenticated backend route. Do not restart/reset the live memory-only service without owner authorization for the current data loss; stage and verify first. No new durable storage.
+- **Verification:** Pending implementation and isolated checks.
 
-- **Status:** Needs your verification (local implementation; Astra round 2 passes both findings and scoped Luna UI acceptance complete; owner verification and live activation/cutover separate).
-- **Confirmed storage requirements:** Separate project-contained identity SQLite (administrator/user accounts and invitation tokens) from chat/message/file metadata SQLite. Portable relative attachment paths and backend-confirmed persisted missing-file status; client errors alone cannot invalidate files. Domain separation is not backup redundancy. Restore both databases and attachments/archives consistently; runtime data stays out of Git. Details: [storage design](docs/STORAGE_DESIGN.md).
-- **Owner decisions (2026-10-20):** Restart logs out users and administrators. Back up every seven days; every seven days check for and delete chat messages older than one calendar month. Failed writes/migrations roll back; corruption preserves originals and requires a verified backup, never silent empty-file replacement. This update does not enable deletion or authorize a live reset/restart.
-- **Admin settings requirement (2026-10-20):** Put adjustable storage/maintenance policies in an administrator-only “Storage & maintenance” section, not source-code edits or backend inspection. Backup interval defaults to seven days, message retention to one calendar month, and cleanup cadence to seven days. Backup retention count/duration and a constrained project-contained backup destination are Admin setup choices; no unapproved values are invented. Keep restart logout as the fixed current policy, not a new switch for durable sessions.
-- **Scope:** Workboard card `eda8a036-8af3-49d7-a749-9d5faed439cd`; local durable storage, migration, complete backups/restores, retention, file cleanup and the Admin policy interface. No deployment.
-- **Implemented locally:** Pinned `better-sqlite3`; identity/chat ATTACH with DELETE/FULL cross-database transactions, entity diffs and commit-before-response/event gate; persisted Admin policy/audit; quiescent verified complete snapshots and new-root restore; scheduled calendar-month message cleanup; backend-confirmed missing-file metadata and non-destructive orphan quarantine. No automatic restart or attachment/archive purge. Existing live memory needs a separately reviewed coherent exporter or explicit loss acceptance before any stop; [cutover plan](docs/STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan).
-- **Behavior summary / acceptance criteria:** Preserve acknowledged records across crash/restart and verify a consistent dual-database/files backup restored to a different root; reject corrupt/incompatible input without overwriting originals. Admin policy reads/writes require server-side administrator authorization and bounded/type/unit/path validation. Save settings durably and atomically with actor/time/revision audit metadata; failed or stale updates leave the previous policy intact. Show effective values, setup-required states, next run, last success/failure and actionable errors. Backup destination must remain within the project-approved backup root; no arbitrary filesystem writes. Saving a shorter message-retention period explains the new cutoff and next scheduled cleanup, but does not immediately purge data. Verify policy persistence, permission denial, validation, failure handling and the Admin UI in addition to storage/recovery checks.
-- **Progress / remaining gates:** Local implementation and isolated verification complete. Astra round 2 passes both high-finding fixes with independent 24/24 checks and probes. Luna native Chromium acceptance covers main controls/defaults/validation/conflict/keyboard/mobile layout plus populated backup/cleanup success, actual cleanup failure with last-success/error display, Reload and retry recovery. Backup-failure UI branch remains untested. Owner verification remains; this is not release/Done. Live-memory export/cutover and activation remain separately authorized work; no current live state was reset or migrated.
-- **Commit / release:** `f786412`, `bf92974` and `48421b0` (local implementation/follow-up/remediation); evidence commits `e923af8`, `1b7fa31`, `4f6eb04`. Independent review and scoped UI results are recorded, not a release approval. Not pushed, deployed, activated or released.
-
-- **Executed verification:** Full serial backend suite: 45 actual passes, 0 non-TODO failures, 2 pre-existing executing failing authorization TODOs (47 total); exact committed backend 42/42; independent focused checks 24/24 plus COMMIT/fsync probes. Coverage includes: SIGKILL/restart, attached-transaction rollback, failed HTTP/socket writes, policy permissions/audit/revision, complete snapshot/restore and corrupt/tampered/symlink rejection, UTC calendar cleanup, read-only errors and recovery-point retention. Scoped Admin/storage/attachment component lint and frontend production build pass. [Evidence and explicit untested items](docs/STORAGE_VERIFICATION.md). No live restart, cutover, push or deployment.
 
 ### Clear stale user login after backend restart
 
@@ -68,7 +61,6 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Scope:** Frontend correction using existing authenticated APIs; no new authentication policy, backend restart or live data reset.
 - **Commit / release:** `c28fb80` (local implementation). Existing Vite preview serves the corrected frontend; owner UI verification pending, no push/public deployment.
 - **Verification:** Six frontend unit tests pass, including matching-token 401 invalidation, stale response isolation, non-auth/network preservation, malformed session cleanup and account-event cleanup. Eight isolated Chromium scenarios passed with a disposable backend/Vite: valid restore, transient outage, real backend restart via HTTP and Socket rejection, stale reload without chat-shell flash, startup network/403/404/500 Retry, local TTL, malformed cache and cross-tab clearing. Component/service lint and production build passed. A separate browser against the real Tailnet URL with a synthetic obsolete token also returned Login, removed storage and never rendered the chat shell. No real login/live backend restart/account mutation, push or public deployment.
-
 
 
 ### Invitation inventory and transient administrator feedback
@@ -81,6 +73,11 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Commit / release:** `2534274` (local implementation); no push, release or live backend restart.
 - **Preview activation:** Owner approved the memory-only data reset. Restarted the private preview backend with the existing explicit-origin environment (PID 259936, Gateway process `quiet-glade`); no ingress/config changes. Health and Tailnet `/admin` returned 200; unauthenticated inventory returned 401 with the exact allowed Tailnet origin; untrusted origin returned 403. New backend code is running; real administrator sign-in/inventory interaction remains for owner verification. Prior runtime accounts/sessions/invites were cleared by the approved restart. No push or public deployment.
 
+### Repair Tailnet administrator preview origin rejection
+
+- **Status:** Needs your verification
+- **Behavior / acceptance criteria:** Existing Tailnet admin URL must reach authenticated APIs without `Origin not allowed`; retain exact-origin restrictions, loopback listeners and admin authentication.
+- **Outcome:** Started stopped preview services with explicit private origin configuration; documented reproducible restart command. HTTPS page 200, unauthenticated API 401 with correct CORS origin, untrusted origin 403. No Tailscale mapping changes, push or public deployment. Real admin login awaits owner verification.
 
 ### Login and account-expiry realtime events
 
@@ -90,13 +87,6 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Acceptance criteria:** Minimal documented payloads contain no credentials; failed/admin logins, socket reconnects, logout and session expiry do not emit login/account-expiry notifications. Account notification is emitted once even if disk archival retries. Client refreshes account lists on login and clears the matching expired account's local session/chat state and socket. Other accounts are unaffected. Integration tests, client subscription tests and build pass; existing unrelated changes preserved.
 - **Verification:** Serial backend suite: 20 pass, 0 non-TODO failures, 2 existing executing failing authorization TODOs. New isolated realtime integration tests: 4 pass; client identity/subscription cleanup tests: 2 pass. Frontend production build and `npx eslint src/App.jsx src/services/accountEvents.js` pass; backend syntax and task-path whitespace checks pass. Whole-tree whitespace check still reports pre-existing CRLF/trailing-whitespace changes; unrelated files were preserved. Real-browser account-event interaction was not verified.
 - **Commit / release:** `43cc0c4` (local implementation). No push, deploy, live restart or release.
-
-
-### Repair Tailnet administrator preview origin rejection
-
-- **Status:** Needs your verification
-- **Behavior / acceptance criteria:** Existing Tailnet admin URL must reach authenticated APIs without `Origin not allowed`; retain exact-origin restrictions, loopback listeners and admin authentication.
-- **Outcome:** Started stopped preview services with explicit private origin configuration; documented reproducible restart command. HTTPS page 200, unauthenticated API 401 with correct CORS origin, untrusted origin 403. No Tailscale mapping changes, push or public deployment. Real admin login awaits owner verification.
 
 ### Admin interface navigation and data presentation
 
@@ -117,22 +107,34 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Progress / blocker:** Independent local hardening is implemented and verified: 16 backend passes plus the 2 existing failing TODO security reproductions. [Runbook and evidence](docs/DEPLOYMENT_READINESS.md). Full readiness requires the pending storage retention/session decisions and durable backup/restore implementation, browser/session decision, and separately authorized live ingress/monitoring setup/validation. No running service or Tailnet configuration changed.
 - **Commit / release:** `0a70b8e` (local hardening only); no push, deployment, or release.
 
+
 <!-- Copy the template below for each new idea. Keep agent questions and your answers in this same entry. -->
 
-### Complete the authorization review
+### Admin: inspect website conversation records
 
 - **Status:** Questions
-- **Idea:** Close the remaining authorization and concurrency items from the pre-launch security review.
-- **Questions from the agent:**
-  - Should group invitations be restricted to the creator/admin, or can any member invite?
-  - Should private messages allow unsolicited DMs (but reject self-messages), or require recipient consent?
-  - Should inactive accounts reject incoming messages, or should expiry remain session-only?
-- **Your answers:** _Waiting for your choices._
-- **Agreed behavior:** _Pending policy decisions._
-- **Acceptance criteria:** Upload cleanup cannot delete an active transfer; late chunks fail clearly; authorization behavior matches the chosen policies and has positive/negative tests.
-- **Progress / blocker:** Upload cleanup race and bounded upload lifetime are implemented; 6 server tests pass. Waiting for the three authorization policy choices.
-- **Commit:** `5f79b71` (server hardening and upload handling)
-- **Release:** _Not released._
+- **Idea:** Provide a separate admin-page feature for viewing website users' conversation records. This is not the OpenClaw agent chat feature.
+- **Questions:**
+  - May administrators inspect all public, group and private conversations, including attachments, or a narrower scope?
+- **Your answers:**
+  - Both website conversation-record inspection and OpenClaw agent chat are wanted, as two distinct admin-page functions.
+- **Behavior summary / acceptance criteria:** Separate admin-only conversation-record interface; ordinary user accounts must not gain access. Exact conversation/attachment visibility remains unconfirmed. Do not assume permission to expose every private conversation.
+- **Progress / blocker:** Waiting for conversation visibility scope; implementation has not started.
+- **Commit:** Not committed.
+- **Release:** Not released.
+
+### Admin: converse with OpenClaw agents
+
+- **Status:** Questions
+- **Idea:** Provide an independent admin-page feature for conversing with OpenClaw agents; do not mix its sessions or messages with website users' chats.
+- **Questions:**
+  - Should administrators be able to continue existing OpenClaw conversations as well as start new ones, or only start new conversations?
+- **Your answers:**
+  - Both this feature and website conversation-record inspection are wanted, as separate admin-page functions.
+- **Behavior summary / acceptance criteria:** Separate administrator-only OpenClaw chat interface, distinct from website conversation records. Existing-session access and continuation scope remain unconfirmed. Preserve the existing local/Tailscale-only admin boundary; do not expose Gateway credentials to ordinary users.
+- **Progress / blocker:** Waiting for session continuation scope; implementation has not started.
+- **Commit:** Not committed.
+- **Release:** Not released.
 
 ### Invitation, DM, account, file, and archive lifecycle
 
@@ -141,10 +143,44 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Your answers:** Account inactivity is measured from last authenticated activity. Admin operations use a separate page reachable only locally or over Tailscale. The Tailnet is the allowed network; administrator login uses the credentials supplied in chat.
 - **Agreed behavior:** Implement requirements 1–8 in the supplied lifecycle specification. Preserve existing any-member group invite behavior unless changed separately. Use UTC calendar weeks and months for weekly/monthly archive bundles. Delete inactive accounts after seven days without authenticated activity.
 - **Acceptance criteria:** Registration requires a one-use 3-day invite; user invite capacity is at most two active codes and returns on expiry; concurrent redemption is single-use. DM first-message request, accept/reject, five-message pending cap, generic send failure, and no-self-DM all work. Account deletion removes membership/sessions and socket access, invalidates inviter codes, preserves messages as “已注銷用戶”, archives private account data, and never auto-restores. Files expire seven days after completion, appear as “已過期”, move into protected archive, and return a clear expired response. Admin-only archive read/restore works. Weekly/monthly archives are manifest-backed, idempotent, and retry-safe. Allow/deny tests and the full test/syntax checks pass.
-- **Progress / blocker:** Implemented and verified locally. Backend tests (11), syntax check, frontend build, and targeted lint pass. The app remains unsuitable for public hosting until durable storage, cookie/CSRF migration, backups, and deployment hardening are addressed.
+- **Progress / blocker:** Lifecycle implementation and its earlier 11-test verification are recorded in local history; user verification is still pending. Reconciliation on 2026-10-19: the expanded serial backend suite has 14 passes and 2 executing failing TODO reproductions of unresolved authorization defects; frontend build passes, but full/source-only lint fail. See [working-tree review](docs/WORKING_TREE_REVIEW.md). The app remains unsuitable for public hosting until the authorization findings, durable storage, browser token/CSRF decision, backups, and deployment hardening are addressed.
 - **Commit:** `2640eda` (local implementation; not released).
 - **Release:** Not released.
 
+### HTTP and Socket.IO authorization review
+
+- **Status:** Blocked
+- **Scope / acceptance criteria:** Workboard card `3d8dcf5f-67ad-4111-8315-500de9aeff53`: review every route/event against SECURITY.md, add missing allow/deny tests, run checks, preserve unrelated changes.
+- **Progress:** Review and tests complete; [matrix and findings](docs/AUTHORIZATION_REVIEW.md). Full backend suite: 14 pass plus 2 executing TODO reproductions of unresolved medium-severity authorization defects. No server behavior changed.
+- **Blocker:** The earlier missing Git author identity was resolved after owner confirmation: repository-local author/committer is spirtexc with the account's GitHub noreply Email, and both Git identity checks pass. Authorization sign-off still requires remediation of the two documented findings; this identity fix alone does not complete the review/remediation card.
+- **Commit / release:** Not committed, pushed, deployed or released. Board contains verification evidence.
+
+### Durable storage and backup/restore
+
+- **Status:** Needs your verification (local implementation; Astra round 2 passes both findings and scoped Luna UI acceptance complete; owner verification and live activation/cutover separate).
+- **Confirmed storage requirements:** Separate project-contained identity SQLite (administrator/user accounts and invitation tokens) from chat/message/file metadata SQLite. Portable relative attachment paths and backend-confirmed persisted missing-file status; client errors alone cannot invalidate files. Domain separation is not backup redundancy. Restore both databases and attachments/archives consistently; runtime data stays out of Git. Details: [storage design](docs/STORAGE_DESIGN.md).
+- **Owner decisions (2026-10-20):** Restart logs out users and administrators. Back up every seven days; every seven days check for and delete chat messages older than one calendar month. Failed writes/migrations roll back; corruption preserves originals and requires a verified backup, never silent empty-file replacement. This update does not enable deletion or authorize a live reset/restart.
+- **Admin settings requirement (2026-10-20):** Put adjustable storage/maintenance policies in an administrator-only “Storage & maintenance” section, not source-code edits or backend inspection. Backup interval defaults to seven days, message retention to one calendar month, and cleanup cadence to seven days. Backup retention count/duration and a constrained project-contained backup destination are Admin setup choices; no unapproved values are invented. Keep restart logout as the fixed current policy, not a new switch for durable sessions.
+- **Scope:** Workboard card `eda8a036-8af3-49d7-a749-9d5faed439cd`; local durable storage, migration, complete backups/restores, retention, file cleanup and the Admin policy interface. No deployment.
+- **Implemented locally:** Pinned `better-sqlite3`; identity/chat ATTACH with DELETE/FULL cross-database transactions, entity diffs and commit-before-response/event gate; persisted Admin policy/audit; quiescent verified complete snapshots and new-root restore; scheduled calendar-month message cleanup; backend-confirmed missing-file metadata and non-destructive orphan quarantine. No automatic restart or attachment/archive purge. Existing live memory needs a separately reviewed coherent exporter or explicit loss acceptance before any stop; [cutover plan](docs/STORAGE_DESIGN.md#existing-live-memory-only-process-controlled-cutover-plan).
+- **Behavior summary / acceptance criteria:** Preserve acknowledged records across crash/restart and verify a consistent dual-database/files backup restored to a different root; reject corrupt/incompatible input without overwriting originals. Admin policy reads/writes require server-side administrator authorization and bounded/type/unit/path validation. Save settings durably and atomically with actor/time/revision audit metadata; failed or stale updates leave the previous policy intact. Show effective values, setup-required states, next run, last success/failure and actionable errors. Backup destination must remain within the project-approved backup root; no arbitrary filesystem writes. Saving a shorter message-retention period explains the new cutoff and next scheduled cleanup, but does not immediately purge data. Verify policy persistence, permission denial, validation, failure handling and the Admin UI in addition to storage/recovery checks.
+- **Progress / remaining gates:** Local implementation and isolated verification complete. Astra round 2 passes both high-finding fixes with independent 24/24 checks and probes. Luna native Chromium acceptance covers main controls/defaults/validation/conflict/keyboard/mobile layout plus populated backup/cleanup success, actual cleanup failure with last-success/error display, Reload and retry recovery. Backup-failure UI branch remains untested. Owner verification remains; this is not release/Done. Live-memory export/cutover and activation remain separately authorized work; no current live state was reset or migrated.
+- **Commit / release:** `f786412`, `bf92974` and `48421b0` (local implementation/follow-up/remediation); evidence commits `e923af8`, `1b7fa31`, `4f6eb04`. Independent review and scoped UI results are recorded, not a release approval. Not pushed, deployed, activated or released.
+
+- **Executed verification:** Full serial backend suite: 45 actual passes, 0 non-TODO failures, 2 pre-existing executing failing authorization TODOs (47 total); exact committed backend 42/42; independent focused checks 24/24 plus COMMIT/fsync probes. Coverage includes: SIGKILL/restart, attached-transaction rollback, failed HTTP/socket writes, policy permissions/audit/revision, complete snapshot/restore and corrupt/tampered/symlink rejection, UTC calendar cleanup, read-only errors and recovery-point retention. Scoped Admin/storage/attachment component lint and frontend production build pass. [Evidence and explicit untested items](docs/STORAGE_VERIFICATION.md). No live restart, cutover, push or deployment.
+
+### Browser session security and token migration
+
+- **Status:** Questions
+- **Scope:** Workboard card `76f27e80-be3a-4c62-9a17-e630178f2706`; compare browser credentials, specify expiry/revocation/restart, then implement/test after material behavior decisions. Local-only; no publish/deploy.
+- **Design:** [Browser session comparison and proposed migration](docs/SESSION_SECURITY_DESIGN.md). Recommend same-origin HttpOnly Secure SameSite=Lax cookies with session-bound CSRF and exact HTTP/WebSocket Origin checks for users/admins. Proposal only; current bearer/localStorage behavior unchanged.
+- **Questions:**
+  1. Approve HTTPS cookie sessions, an explicit separate loopback-only HTTP development mode, shared same-host login/logout across tabs, admin login surviving reload until its 12-hour expiry, and one-time fresh sign-in after migration? Recommended: yes. One process would not simultaneously serve insecure local HTTP login and secure Tailnet login; use secure mode/local HTTPS or separate dev configuration.
+  2. Keep user sessions invalidated by backend restart (recommended, preserving current behavior), or survive until expiry/revocation? Same pending decision as the storage request, not an independent policy. Admin restart and all backup restores invalidate sessions either way.
+- **Your answers:** Pending.
+- **Behavior summary / acceptance criteria:** Proposed in the design, not Ready: no JS-readable authentication IDs, role separation, CSRF/origin allow/deny tests including uploads and direct WebSockets, HTTP/socket revocation and expiry, safe cross-tab identity changes, honest offline logout, selected restart policy and real-browser HTTP/HTTPS verification.
+- **Progress / blocker:** Investigation/specification complete; material browser/deployment and restart decisions require owner input under the card and AGENTS.md. No runtime changes or runtime tests performed; preserve other local work. Coordinate any durable-session option with storage card `eda8a036-8af3-49d7-a749-9d5faed439cd`.
+- **Commit / release:** Not committed, pushed, deployed or released.
 
 ### Invitation row copying, unusable filter and table sorting
 
@@ -157,7 +193,14 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Completed requests
 
-Move completed requests here after release, retaining their commit and release references. The user-facing change summary belongs in `CHANGELOG.md`.
+### Review and reconcile existing uncommitted project changes
+
+- **Status:** Done (requested local-only review).
+- **Scope:** Workboard card `0f5bcd5a-0623-4b90-a0ed-db4eb525579f`; preserve existing changes, inventory substantive versus line-ending-only changes, and reconcile documentation.
+- **Result:** [Review and verification evidence](docs/WORKING_TREE_REVIEW.md). Existing application/test/lockfile content preserved. Product/API/handoff claims corrected; unresolved authorization findings and lint failures remain explicit. This does not mark implementation features verified by the owner or ready for release.
+- **Commit / release:** Intentionally not committed, pushed, deployed, or released under this card’s scope.
+
+Move released requests here after release, retaining their commit and release references; explicitly requested local-only work may also be Done. The user-facing change summary belongs in `CHANGELOG.md`.
 
 
 ### Backend error monitor: classify logs and create Workboard backlog only

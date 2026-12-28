@@ -35,10 +35,12 @@ You can ask an agent for a feature in plain language—no need to choose files o
 - [Product behavior and implementation status](docs/PRODUCT.md)
 - [Architecture and data flow](docs/ARCHITECTURE.md)
 - [Durable storage, backup/restore and controlled cutover](docs/STORAGE_DESIGN.md)
+- [Proposed browser session security design — awaiting owner decisions](docs/SESSION_SECURITY_DESIGN.md)
 - [HTTP and Socket.IO interface](docs/API.md)
 - [Security and deployment constraints](docs/SECURITY.md)
 - [Local operations and troubleshooting](docs/OPERATIONS.md)
 - [Deployment hardening, monitoring and recovery limits](docs/DEPLOYMENT_READINESS.md)
+- [Working-tree reconciliation and verification (2026-10-19)](docs/WORKING_TREE_REVIEW.md)
 - [Handoff notes](HANDOFF.md)
 
 ## Documentation and contribution rules
