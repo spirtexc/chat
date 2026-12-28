@@ -1,26 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import MessageBubble from './MessageBubble';
 import ChatInput from './ChatInput';
 import { uploadService } from '../services/uploadService';
+import { useStickyScroll } from '../utils/useStickyScroll';
 
 export default function ChatWindow({ activeChat, messages, currentUser, usernamesMap, onSendMessage, onAddMember, onViewMembers }) {
-  const messagesEndRef = useRef(null);
   const [uploadProgress, setUploadProgress] = useState(null); // { fileName, percent }
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, uploadProgress]);
-
-  // Media gets its height after loading; stay at the bottom if we were there.
-  const keepBottom = (event) => {
-    const area = event.currentTarget;
-    const distance = area.scrollHeight - area.scrollTop - area.clientHeight;
-    if (distance <= event.target.offsetHeight + 120) area.scrollTop = area.scrollHeight;
-  };
+  const { areaRef, contentRef, onScroll, pinToBottom } = useStickyScroll(activeChat ? `${activeChat.type}:${activeChat.id}` : '');
 
   if (!activeChat) {
     return (
@@ -32,6 +18,9 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
 
   const handleFileUpload = async (file) => {
     if (!file) return;
+
+    // The reader's own send: show it. Scrolling up during the upload is respected.
+    pinToBottom();
 
     // Start Upload
     setUploadProgress({ fileName: file.name, percent: 0 });
@@ -80,7 +69,8 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
         </div>
       </header>
 
-      <div className="messages-area" onLoadCapture={keepBottom} onLoadedMetadataCapture={keepBottom}>
+      <div className="messages-area" ref={areaRef} onScroll={onScroll}>
+        <div className="messages-content" ref={contentRef}>
         {messages.map(msg => (
           <MessageBubble
             key={msg.id}
@@ -102,11 +92,11 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
           </div>
         )}
 
-        <div ref={messagesEndRef} />
+        </div>
       </div>
 
       <ChatInput
-        onSendMessage={onSendMessage}
+        onSendMessage={(...args) => { pinToBottom(); onSendMessage(...args); }}
         onFileUpload={handleFileUpload}
         disabled={!!uploadProgress} // Disable input while uploading
       />
@@ -194,6 +184,10 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
           flex: 1;
           overflow-y: auto;
           padding: 1rem;
+          overflow-anchor: none; /* handled by useStickyScroll */
+        }
+
+        .messages-content {
           display: flex;
           flex-direction: column;
           gap: 0.5rem;
