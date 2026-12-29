@@ -4,11 +4,11 @@ Updated: 2026-12-29. Sections after "Current state" are **historical** (October)
 
 ## Current state — 2026-12-29
 
-- The deployment serves the built UI from the backend and starts at boot; it is reachable only over the tailnet. See [production start](docs/OPERATIONS.md#production-start-and-autostart).
+- Since 2026-12-30 the site runs on a public server behind nginx with HTTPS, not on the Pi; administration is reachable only over the tailnet. See [public server setup](deploy/vm/README.md). The Pi keeps the pre-move data and pulls a daily backup.
 - Development happens on branch `chat-admin`; GitHub pull request #4 into `ChatFile` is open.
 - SFTP is **not activated**; see [the conditions](docs/SFTP.md#re-review-before-activation-2026-12-29).
-- ClamAV is installed but stopped, and uploads are not scanned yet. See [ClamAV](docs/OPERATIONS.md#clamav).
-- There is no scheduled backup.
+- ClamAV is installed on the Pi only; the public server has none and uploads are not scanned. See [ClamAV](docs/OPERATIONS.md#clamav).
+- Daily backups are pulled to the Pi; restoring one has not been rehearsed.
 
 ## What this is
 

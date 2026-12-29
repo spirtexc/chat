@@ -4,6 +4,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Move the chat to a public server
+
+- **Status:** Needs your verification.
+- **Request:** Move the chat to the owner's cloud VM and open 443; put every backup on the Pi; log all incoming connections, separately for 22, 80 and 443.
+- **Behavior:** The site is served over HTTPS; port 80 only redirects. `/admin`, `/api/admin` and `/internal` answer `404` publicly. Accounts, messages and files moved with the site. SFTP did not move.
+- **Implementation:** [deploy/vm](deploy/vm/README.md).
+- **Verification (2026-12-30):** HTTPS, the blocked paths, the closed backend port, matching checksums after the move, one certificate renewal dry run and one backup pull were checked. Not tried in a browser; restoring a backup and a server reboot have not been tried.
+- **To verify:** sign in on the public address, send a message and a file, and open the private admin address.
+
 ### Fix the sign-in bypass after a rollback
 
 - **Status:** Needs your verification.
