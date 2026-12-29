@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Security fix (high): after a failed request had been rolled back, a made-up token could pass the administrator check; only the token a sign-in returned works now. Files with Chinese and other non-Latin-1 names can be downloaded, and malformed inputs are refused instead of causing a server error. Needs a restart, which signs everyone out. Not deployed. Commit: `587d1eb`. See [security status](docs/SECURITY.md#fixed-sign-in-bypass-after-a-rolled-back-transaction).
+
 Everything under Unreleased up to `5483aab` is running on the Pi (updated 2026-12-30; not a release). "Needs ... rebuild/restart" notes on them are already done. SFTP itself is not activated.
 
 - You can now send text and files to yourself: the chat is called **Saved messages / 收藏**, needs no message request and only you can read it (start it with **+** under Private and your own username). A refused send now shows why under the bubble, and a refused file shows its name. Commit: `5483aab`.

@@ -14,6 +14,8 @@ Add an idea in your own words. You do not need to know how to code or which file
   - A socket token that is not a string is refused, before and after logout, without a server error.
   - A Chinese-named file downloads with the same bytes and its name.
 - **Details:** [Security status](docs/SECURITY.md#fixed-sign-in-bypass-after-a-rolled-back-transaction).
+- **Implementation:** `587d1eb`.
+- **Verification (2026-12-30):** On a temporary copy on the Pi, all 25 server test files (133 tests, including real SFTPGo) passed, and the 5 new tests failed on `90faa09`. The UI is unchanged; its tests and build were not run, and no browser check was made.
 - **Activation:** Not deployed by this change.
 - **To verify after deployment:** sign in again, open `/admin`, and download a file with a Chinese name.
 
