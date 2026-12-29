@@ -6,7 +6,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### SFTP access on request
 
-- **Status:** Needs your verification (not deployed; SFTP not activated).
+- **Status:** Needs your verification (deployed 2026-12-29; SFTP not activated; independent security re-review running).
 - **Request:** "和我request 要sftp才会开给他 我后台approve 看给多少gb" (SFTP is opened only for users who ask; the administrator approves and chooses the size).
 - **Behavior / acceptance criteria:** No account has SFTP until the administrator approves it, including existing accounts. A user requests it from the profile panel and sees pending, approved (with size) or declined. In Admin, the administrator sees pending requests, approves with a size in GB (default 5) or declines, can change the size later, and can turn access off. Unapproved accounts cannot sign in over SFTP and get no personal folder. Once approved, the profile panel shows the total size, used space and remaining space (total minus used, never below 0); when usage cannot be measured it shows the total and says used and remaining are unavailable, never zero.
 - **Defaults chosen by the agent (change if wrong):** turning access off keeps the files and ends open connections, and approving again brings the same folder back; account deletion and expiry still delete the files; a declined user can ask again; the administrator can approve without a request; restoring a deleted account keeps its approval with an empty folder; restoring a website backup brings back the approvals saved in it; used space is 0 for a folder that was never created.
@@ -41,7 +41,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Implementation:** `dca7d08` (server), `d0a6d73` (UI), `0e294f3` (SFTP long-name fix found in review), `ed2f4fb`; local branch `chat-admin`.
 - **Follow-up (owner, 2026-12-29):** Avatars over 512 KB are compressed automatically instead of rejected. Acceptance: any accepted image ends up within the limit; GIF animation is kept where the browser allows, otherwise the first frame is saved and the user is told. Status of this follow-up: **Needs your verification** (try a large photo and a large animated GIF after the UI is rebuilt).
 - **Verification (2026-12-29):** On the Pi at `ed2f4fb`, all server test files passed one at a time (90 tests; the real-SFTPGo test skipped, no binary) and 23 UI tests passed; the UI built. A rollback run started the previous server (`9c0aace`) on data written by this one. In a desktop browser with mocked API responses: panel contents, nickname, avatar resize/upload, language switch, rename with wrong and right password, password form, delete confirmation, Invite, and a 375px layout. Not checked: the panel against the real server in a browser, real phones, or real SFTPGo after a rename.
-- **Activation:** Not activated. Needs a UI rebuild, a backend restart and, if SFTP runs, a supervisor restart.
+- **Activation:** Live on the Pi since 2026-12-29.
 
 ### SFTP large uploads
 

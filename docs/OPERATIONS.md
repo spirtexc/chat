@@ -108,6 +108,18 @@ Rebuild the UI and restart the backend. If SFTP is running, restart the supervis
 
 Rolling back to the previous server keeps the data readable: usernames and passwords stay changed, and nicknames, avatars and the other new fields are ignored but preserved. One exception for SFTP: a renamed account would get a new SFTPGo account under its new name with the same files, so its used-quota figure starts again until SFTPGo rescans.
 
+## ClamAV
+
+Installed on the Pi on 2026-12-29 (Debian packages `clamav`, `clamav-daemon`, `clamav-freshclam` 1.4.6). The chat server does **not** scan uploads yet.
+
+- `clamav-freshclam` keeps the signature database current. `clamav-daemon` is enabled at boot but was stopped by hand on 2026-12-29: it holds about 1 GB, and the Pi (8 GB, no swap) stopped responding while it ran next to the test suite.
+- Limits are set in `/etc/clamav/clamd.conf` (original: `clamd.conf.orig`). The drop-in `/etc/systemd/system/clamav-daemon.service.d/oom.conf` makes it the preferred process to kill when memory runs out.
+
+```sh
+sudo systemctl start clamav-daemon
+sudo systemctl stop clamav-daemon.socket clamav-daemon
+```
+
 ## Per-user SFTP
 
 Upgrading to SFTP on request: rebuild the UI and restart the website and the supervisor together. Every account starts without access; approve accounts in Admin → Users & SFTP. Before rolling back, stop the supervisor: an older server opens SFTP to every account ([details](SFTP.md#access-on-request)).

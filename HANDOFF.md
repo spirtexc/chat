@@ -1,6 +1,15 @@
 # Project handoff: Chat app
 
-Updated: 2026-10-19 (working-tree review only; runtime observations below remain dated 2026-10-16)
+Updated: 2026-12-29. Sections after "Current state" are **historical** (October) and partly superseded.
+
+## Current state — 2026-12-29
+
+- The Pi (`ssh spi@spi`) runs commit `7a5988a` from `/home/spi/chat` (branch `ChatFile`): the backend alone on `127.0.0.1:3000` serves the built UI, started at boot by crontab. See [production start](docs/OPERATIONS.md#production-start-and-autostart).
+- Tailnet-only: `https://spi.tail380dbe.ts.net:8443/` (admin at `/admin`).
+- Development happens on branch `chat-admin`; GitHub pull request #4 into `ChatFile` is open.
+- SFTP is **not activated**. SFTPGo 2.7.6 is unpacked in `/home/spi/sftpgo-2.7.6`. An independent security re-review was started today and must finish first.
+- ClamAV is installed but stopped, and uploads are not scanned yet. See [ClamAV](docs/OPERATIONS.md#clamav).
+- Data backups made before deployments are `/home/spi/chat-data-backup-2026122*`. There is no scheduled backup.
 
 ## What this is
 

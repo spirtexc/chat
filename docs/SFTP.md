@@ -1,5 +1,7 @@
 # Per-user SFTP (local implementation; not activated)
 
+Status 2026-12-29: the website side (requests and approval) is deployed; the SFTP service is not running. SFTPGo 2.7.6 is unpacked on the Pi in `/home/spi/sftpgo-2.7.6`, and the real-protocol test passed there ([verification](SFTP_VERIFICATION.md#access-on-request-2026-12-29)).
+
 The optional integration uses [SFTPGo Community 2.7.6](https://github.com/drakkan/sftpgo/releases/tag/v2.7.6) as its filesystem/quota engine and MIT-licensed [ssh2 1.17.0](https://github.com/mscdex/ssh2/tree/v1.17.0) for an SSH/SFTP activity gateway. SFTPGo's AGPL-3.0-only license and notices apply to that separately operated service. No SFTPGo binary is added to the repository; the backend now pins the `ssh2` dependency. The custom gateway mediates bounded raw SFTP packets; it does not implement filesystem operations.
 
 > **Activation blocked pending independent re-review:** the previous closed-session activity-loss HIGH finding has an owning-lane repair and real protocol regressions. Do not activate until the independent reviewer rechecks that boundary and the new gateway, and the owner verifies behavior. Website authorization/session blockers remain separate.
