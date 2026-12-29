@@ -13,6 +13,8 @@ Add an idea in your own words. You do not need to know how to code or which file
   - Each message is delivered once to each of your open tabs; history holds only your own notes and survives reload, restart, username change, account restore and backup restore.
   - The chat is listed under Private after the first message and never under Message requests.
   - File access, expiry, instant upload and rate limits apply as usual; access between different users is unchanged.
+- **Implementation:** `5483aab`. Contract: [API](docs/API.md#saved-messages).
+- **Verification (2026-12-29):** On a temporary copy on the Pi, every server test file (including real SFTPGo), the UI tests and the UI build passed. Not tried in a browser or deployed.
 - **To verify:** after deployment, press **+** under Private, enter your own username, send text and a file from two tabs, reload, and switch the interface language.
 
 ### Instant upload of files the server already has

@@ -6,6 +6,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 The entries down to the invitation card (`c9dbadd`) and above are running on the Pi since 2026-12-29 (not a release). "Needs ... rebuild/restart" notes on them are already done. SFTP itself is not activated.
 
+- You can now send text and files to yourself: the chat is called **Saved messages / 收藏**, needs no message request and only you can read it (start it with **+** under Private and your own username). A refused send now shows why under the bubble, and a refused file shows its name. Needs a UI rebuild and backend restart; not deployed. Commit: `5483aab`.
+
 - Sending a file the server already has now finishes without uploading it again, after your browser proves it holds the whole file. Each send keeps its own name, sender and seven days, and identical content is stored once; the upload copy is removed when every send of it has expired (the admin archive keeps one), including originals of files that expired earlier. Someone who has a file can tell that the server already has it. Files are still not virus scanned. Needs a UI rebuild and backend restart; not deployed. Commit: `434e208`.
 
 - SFTP writes one file at a time per user, so parallel uploads can no longer exceed the approved quota; further uploads wait their turn. Resizing files, renaming or deleting a file while it uploads and similar ways around the quota are refused. FileZilla and WinSCP may time out on waiting uploads (untested): use one transfer at a time. SFTP is still not activated. Commit: `448af91`.
