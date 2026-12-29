@@ -4,6 +4,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Store files by hash
+
+- **Status:** Questions
+- **Request:** "我想文件 用哈希值 存文件" (store files by their hash).
+- **Current behavior:** Chat uploads are saved as `uploads/<fileId><extension>`. The SHA-256 is recorded and checked on completion, and an identical file is reused only when the uploader can already access it ([server](chat-server/server.js)). SFTP files are stored under the names the user gives them.
+- **Questions:**
+  1. Which files: chat uploads, SFTP files, or both?
+  2. What is it for: saving space (identical content stored once), file names on disk that reveal nothing, or checking that files are not damaged?
+
 ### SFTP security fixes
 
 - **Status:** Needs your verification (SFTP is not activated).
