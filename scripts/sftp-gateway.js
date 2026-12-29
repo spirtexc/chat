@@ -46,11 +46,14 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
         const session=accept();
         session.on('subsystem',(acceptSubsystem,rejectSubsystem,info)=>{
             if (info.name!=='sftp') return rejectSubsystem();
+            // Accept at once: OpenSSH sends INIT without waiting for the reply, and ssh2
+            // drops data for an unaccepted channel. Hold it unread until upstream is ready.
+            const local=acceptSubsystem();
+            local.pause();local.on('error',close);local.on('close',close);
             upstream.subsys('sftp',(error,remote)=>{
                 if(error)return close();
-                const local=acceptSubsystem();
-                local.on('error',close);remote.on('error',close);local.on('close',close);remote.on('close',close);
-                let queue=[], queued=0, input=Buffer.alloc(0), output=Buffer.alloc(0), inflight=null, busy=false;
+                remote.on('error',close);remote.on('close',close);
+                let queue=[], queued=0, input=Buffer.alloc(0), output=Buffer.alloc(0), inflight=null, busy=false, ended=false;
                 const frame = (buffer, emit) => {
                     while(buffer.length>=4){
                         const size=buffer.readUInt32BE(0);
@@ -62,7 +65,9 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
                 };
                 const full = () => queued>=QUEUE_BYTES || queue.length>=QUEUE_PACKETS;
                 const pump = async () => {
-                    if(busy || !queue.length)return;
+                    if(busy)return;
+                    // After client EOF, answer what is queued and then close, as sftp-server does.
+                    if(!queue.length){if(ended){ended=false;local.exit(0);local.end();}return;}
                     busy=true;
                     const packet=queue.shift();queued-=packet.length;
                     if(local.isPaused() && !full())local.resume();
@@ -104,6 +109,8 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
                         });
                     }catch{close();}
                 });
+                local.on('end',()=>{ended=true;void pump().catch(close);});
+                local.resume();
             });
         });
     });

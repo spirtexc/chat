@@ -9,7 +9,7 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const {spawn} = require('node:child_process');
+const {spawn, spawnSync} = require('node:child_process');
 const {Client, Server, utils} = require('ssh2');
 const sftp = require('./sftp');
 
@@ -45,7 +45,7 @@ async function harness(t) {
     const {OPEN_MODE,STATUS_CODE}=utils.sftp;
     const upstreams=new Set();
     const upstream=new Server({hostKeys:[key]},connection=>{
-        upstreams.add(connection);connection.on('error',()=>{});
+        upstreams.add(connection);connection.setNoDelay(true);connection.on('error',()=>{});
         connection.on('authentication',context=>context.accept());
         connection.on('session',accept=>accept().on('sftp',acceptSFTP=>{
             const ftp=acceptSFTP();
@@ -80,10 +80,10 @@ async function harness(t) {
         catch(error){if(attempt>100)throw error;await sleep(50);}
     }
     client.on('error',()=>{});
-    await new Promise((resolve,reject)=>{client.once('ready',resolve);client.once('error',reject);client.connect({host:'127.0.0.1',port,username:'alice',password:'pass',readyTimeout:5000,hostVerifier:()=>true});});
+    await new Promise((resolve,reject)=>{client.once('ready',()=>{client.setNoDelay(true);resolve();});client.once('error',reject);client.connect({host:'127.0.0.1',port,username:'alice',password:'pass',readyTimeout:5000,hostVerifier:()=>true});});
     const ftp=await new Promise((resolve,reject)=>client.sftp((error,value)=>error?reject(error):resolve(value)));
     const call=(method,...args)=>new Promise((resolve,reject)=>ftp[method](...args,(error,value)=>error?reject(error):resolve(value)));
-    return {state,client,ftp,call};
+    return {state,client,ftp,call,dir,port};
 }
 
 // Every upstream request sits alone inside its own begin/finish admission, in order.
@@ -132,6 +132,27 @@ test('a stalled authority stops the gateway reading instead of buffering the upl
     assert(sent<6*1048576,`client was allowed to send ${sent} bytes`);
     await writes;
     assert.equal(state.files.get('slow').length,count*CHUNK);
+});
+
+// OpenSSH writes SFTP data before the subsystem reply arrives; ssh2 clients do not.
+test('OpenSSH gets a reply to an early INIT and exits after its EOF',{timeout:30000,skip:process.platform==='win32' || !!spawnSync('ssh',['-V']).error},async t=>{
+    const {dir,port}=await harness(t);
+    const askpass=path.join(dir,'askpass');fs.writeFileSync(askpass,'#!/bin/sh\necho pass\n',{mode:0o700});
+    const ssh=spawn('ssh',['-F','/dev/null','-p',String(port),'-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null','-s','alice@127.0.0.1','sftp'],
+        {env:{...process.env,SSH_ASKPASS:askpass,SSH_ASKPASS_REQUIRE:'force'},stdio:['pipe','pipe','ignore']});
+    t.after(()=>ssh.kill('SIGKILL'));
+    ssh.stdin.write(Buffer.from([0,0,0,5,1,0,0,0,3])); // SSH_FXP_INIT, version 3
+    const reply=await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(new Error('no reply to INIT')),10000);
+        ssh.stdout.once('data',data=>{clearTimeout(timer);resolve(data);});
+    });
+    assert.equal(reply[4],2); // SSH_FXP_VERSION
+    ssh.stdin.end();
+    const code=await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(new Error('channel not closed after EOF')),10000);
+        ssh.once('exit',value=>{clearTimeout(timer);resolve(value);});
+    });
+    assert.equal(code,0);
 });
 
 test('denied admission mid-upload closes the connection and forwards nothing further',{timeout:60000},async t=>{
