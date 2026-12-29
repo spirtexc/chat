@@ -586,10 +586,12 @@ app.post('/internal/sftp/:action', async (req,res) => {
             if (!['auth','gateway-auth'].includes(req.params.action)) return null;
             if (!sftpHealth.serviceUp || now - sftpHealth.at > 2500 || sftpHealth.error) return null;
             const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = req.body || {};
-            if (typeof username !== 'string' || username.length > 32 || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
+            // SFTPGo calls back ('auth') with the internal name, which may be a 35-character userId.
+            const nameLimit = req.params.action === 'auth' ? 64 : 32;
+            if (typeof username !== 'string' || username.length > nameLimit || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
             // The gateway authenticates by login name; SFTPGo calls back with the stable one.
             const user = req.params.action === 'auth'
-                ? Object.values(DB.users).find(item => sftp.loginName(item) === username) : DB.users[username];
+                ? Object.values(DB.users).find(item => !item.deletedAt && sftp.loginName(item) === username) : DB.users[username];
             if (!user || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(sftp.space(user)) || !sftpHealth.managed.has(sftp.space(user))) return null;
             if (req.params.action === 'auth') {
                 if (!sftp.redeem(user,password,now)) return null;

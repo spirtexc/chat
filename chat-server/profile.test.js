@@ -222,6 +222,8 @@ test('SFTP keeps one account name through a rename and drops admissions after a 
         return listed;
     };
     const signIn = async (username, password = PASSWORD) => control('gateway-auth', { username, password, protocol: 'SSH', ip: '127.0.0.1' });
+    // The second step: SFTPGo asks about the name and one-use password the gateway got.
+    const hook = result => control('auth', { username: result.data.username, password: result.data.upstreamPassword, protocol: 'SSH', ip: '127.0.0.1' });
     const before = (await tick())[0];
     assert.equal(before.username, 'ftp_alice');
     const first = await signIn('ftp_alice');
@@ -236,7 +238,7 @@ test('SFTP keeps one account name through a rename and drops admissions after a 
     assert.equal(renamed.data.username, 'ftp_alice');
     const space = path.basename(renamed.data.home_dir);
     assert.equal(space, before.space);
-    const upstream = await control('auth', { username: renamed.data.username, password: renamed.data.upstreamPassword, protocol: 'SSH', ip: '127.0.0.1' });
+    const upstream = await hook(renamed);
     assert.equal(upstream.status, 200);
     assert.equal(upstream.data.home_dir, renamed.data.home_dir);
     assert.equal((await app.call('/api/admin/users', { token: app.admin() })).data.users[0].usedBytes, 7, 'usage still found');
@@ -249,6 +251,10 @@ test('SFTP keeps one account name through a rename and drops admissions after a 
     assert.equal(newcomer.status, 200);
     assert.notEqual(newcomer.data.username, 'ftp_alice');
     assert.notEqual(path.basename(newcomer.data.home_dir), space);
+    assert.ok(newcomer.data.username.length > 32, 'falls back to the userId');
+    const newcomerHook = await hook(newcomer);
+    assert.equal(newcomerHook.status, 200, 'the long internal name passes the hook');
+    assert.equal(newcomerHook.data.home_dir, newcomer.data.home_dir);
 
     const identity = { username: 'ftp_renamed', space, version: renamed.data.authVersion };
     assert.equal((await control('begin', identity)).status, 200);
@@ -256,7 +262,20 @@ test('SFTP keeps one account name through a rename and drops admissions after a 
     assert.equal((await control('begin', identity)).status, 403, 'the old SFTP connection cannot continue');
     assert.equal((await signIn('ftp_renamed')).status, 403);
     const fresh = await signIn('ftp_renamed', 'ftp-new-pass-2');
+    assert.equal((await hook(fresh)).status, 200);
     assert.equal((await control('begin', { username: 'ftp_renamed', space, version: fresh.data.authVersion })).status, 200);
+
+    // A restored account whose old name was taken meanwhile also signs in both steps.
+    const c = await app.register('ftp_carol');
+    assert.equal((await app.call('/api/account', { token: c.token, method: 'DELETE' })).status, 200);
+    await app.register('ftp_carol');
+    assert.equal((await app.call('/api/profile/username', { token: (await app.login('ftp_carol', PASSWORD)).data.token,
+        body: { username: 'ftp_dora', currentPassword: PASSWORD } })).status, 200);
+    assert.equal((await app.call(`/api/admin/accounts/${c.userId}/restore`, { token: app.admin(), method: 'POST' })).status, 200);
+    assert.equal(new Set((await tick()).map(user => user.username)).size, (await tick()).length, 'internal names stay unique');
+    const restored = await signIn('ftp_carol');
+    assert.equal(restored.data.username, c.userId);
+    assert.equal((await hook(restored)).status, 200);
 });
 
 test('website backup and restore carry avatar files', t => {
