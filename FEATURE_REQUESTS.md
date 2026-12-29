@@ -16,7 +16,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Details:** [Security status](docs/SECURITY.md#fixed-sign-in-bypass-after-a-rolled-back-transaction).
 - **Implementation:** `587d1eb`.
 - **Verification (2026-12-30):** On a temporary copy on the Pi, all 25 server test files (133 tests, including real SFTPGo) passed, and the 5 new tests failed on `90faa09`. The UI is unchanged; its tests and build were not run, and no browser check was made.
-- **Activation:** Not deployed by this change.
+- **Activation:** Live on the Pi since 2026-12-30; on the live site, built-in property names sent as administrator tokens get `401`.
 - **To verify after deployment:** sign in again, open `/admin`, and download a file with a Chinese name.
 
 ### Saved messages: send to yourself
