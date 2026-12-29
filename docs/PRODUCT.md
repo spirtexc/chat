@@ -70,9 +70,25 @@ The message list opens at the latest message and follows new content only while 
 
 Refresh this snapshot whenever behavior changes. Preserve the distinction between **intended**, **implemented**, and **verified** behavior; list actual check results separately in the relevant guide or changelog.
 
+## Profile panel
+
+Clicking your name and picture at the top left of the chat page opens **Edit profile** ([component](../chat-ui/src/components/ProfilePanel.jsx)):
+
+| Item | Behavior |
+| --- | --- |
+| Avatar | PNG/JPEG/WebP photos are centre-cropped to at most 256×256 in the browser; a GIF is sent as is (512 KiB limit). Replaces the letter circle in messages, private chats, requests and the header. |
+| Display nickname | 1–32 characters, optional, not unique. Wherever it appears, the `@username` is shown with it. |
+| Interface language | English, 繁體中文 or 简体中文 for the chat and sign-in pages; kept per browser. The administrator console and server error messages are not translated. |
+| Change username | Needs the current password. Sign in (website and SFTP) with the new name; history, DMs, groups, files and SFTP files stay. |
+| Change password | Needs the current password; signs out every other session. |
+| Invite | Opens the invitation card. |
+| Delete account | Warns, and needs the username typed exactly. |
+
+Logout stays in the top bar. An account's avatar is deleted with the account and does not return if an administrator restores it; the nickname does. A deleted account's username can still be registered again by someone new, as before; renaming to it is refused while the old account can be restored.
+
 ## Invitation card
 
-The chat page's **Invite** button creates a code and opens a card ([component](../chat-ui/src/components/InviteCard.jsx)) listing the user's outstanding codes, each with its status, expiry time and a Copy button. The new code is also copied automatically when the browser allows it; if copying fails the code is selected for manual copying. When both slots are taken the card just lists the existing codes; the no-slots message appears only if there is no code to show. While the card is open and the page visible, status refreshes every 5 seconds: the server lists only outstanding codes, so one that disappears before expiry is shown as used. Used and expired codes are not listed again after the card is closed. Escape or Close dismisses it.
+**Invite** in the profile panel creates a code and opens a card ([component](../chat-ui/src/components/InviteCard.jsx)) listing the user's outstanding codes, each with its status, expiry time and a Copy button. The new code is also copied automatically when the browser allows it; if copying fails the code is selected for manual copying. When both slots are taken the card just lists the existing codes; the no-slots message appears only if there is no code to show. While the card is open and the page visible, status refreshes every 5 seconds: the server lists only outstanding codes, so one that disappears before expiry is shown as used. Used and expired codes are not listed again after the card is closed. Escape or Close dismisses it.
 
 In the administrator inventory, **Show** opens the same card for any listed code, with the status reported by the server (including revoked).
 

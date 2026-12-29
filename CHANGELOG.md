@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Click your name at the top left to edit your profile: nickname, avatar picture, username, password, interface language (English, 繁體中文, 简体中文), invitations and account deletion (now asks you to type your username). Needs a UI rebuild, a backend restart and, if SFTP runs, a supervisor restart. Commits: `dca7d08`, `d0a6d73`, `0e294f3`, `ed2f4fb`.
+
 - The invitation card no longer shows "You have no invitation slots available" above your existing codes. Needs a UI rebuild. Commit: `c9dbadd`.
 
 - SFTP: large or many pipelined uploads and downloads no longer drop the connection, and the OpenSSH `sftp` client now connects and exits normally. SFTP is still not activated. Commits: `9f95b3f`, `fac114a`.

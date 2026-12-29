@@ -102,6 +102,12 @@ Both new ZIP archives and legacy directory snapshots are accepted. ZIP backups a
 
 See [storage consistency, file reconciliation, and controlled live cutover](STORAGE_DESIGN.md). **Do not execute the preview restart command above for this storage change**: the old process has no supported in-memory exporter and stopping it loses unexported state.
 
+## Upgrading to profiles
+
+Rebuild the UI and restart the backend. If SFTP is running, restart the supervisor too: the gateway changed, and with the old one a renamed or password-changed account cannot use SFTP.
+
+Rolling back to the previous server keeps the data readable: usernames and passwords stay changed, and nicknames, avatars and the other new fields are ignored but preserved. One exception for SFTP: a renamed account would get a new SFTPGo account under its new name with the same files, so its used-quota figure starts again until SFTPGo rescans.
+
 ## Per-user SFTP
 
 **Do not activate before independent re-review of the activity gateway/expiry repair and owner verification.** The optional service is not installed/activated by website startup. Follow [SFTP operator setup and activation gate](SFTP.md) before enabling its environment, and review [actual verification/limits](SFTP_VERIFICATION.md). Never start its SFTPGo binary outside the owning supervisor. Do not change live process managers, ports, identity, root or secrets without inspecting current state and separately coordinating activation. Stop/contain supervisor, both Python guardians, gateway and SFTPGo before personal-space recovery; preserve the external tombstone ledger so a website restore cannot revive old personal data.

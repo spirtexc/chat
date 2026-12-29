@@ -4,6 +4,16 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Edit profile panel
+
+- **Status:** Needs your verification
+- **Request:** Clicking your own name opens a panel to edit your profile: interface language, delete account (warn, type your name), invite, display nickname, avatar image, change password, change username.
+- **Behavior / acceptance criteria:** As in [Product](docs/PRODUCT.md#profile-panel). The name/avatar block at the top left of the chat area opens the panel.
+- **Defaults chosen by the agent (change if wrong):** userId stays the identity across renames; usernames keep registration rules and, for renaming, must be unused (ignoring case) by active and restorable archived accounts and the administrator; renaming and password change need the current password and are rate limited; a password change signs out other sessions; nicknames are 1–32 characters, clearable, without control/bidi characters or `@`/`#`, always shown with the username; avatars are PNG/JPEG/GIF/WebP up to 512 KiB and are deleted with the account. There was no language switch before; English, Traditional and Simplified Chinese were added for the chat and sign-in pages only.
+- **Implementation:** `dca7d08` (server), `d0a6d73` (UI), `0e294f3` (SFTP long-name fix found in review), `ed2f4fb`; local branch `chat-admin`.
+- **Verification (2026-12-29):** On the Pi at `ed2f4fb`, all server test files passed one at a time (90 tests; the real-SFTPGo test skipped, no binary) and 23 UI tests passed; the UI built. A rollback run started the previous server (`9c0aace`) on data written by this one. In a desktop browser with mocked API responses: panel contents, nickname, avatar resize/upload, language switch, rename with wrong and right password, password form, delete confirmation, Invite, and a 375px layout. Not checked: the panel against the real server in a browser, real phones, or real SFTPGo after a rename.
+- **Activation:** Not activated. Needs a UI rebuild, a backend restart and, if SFTP runs, a supervisor restart.
+
 ### SFTP large uploads
 
 - **Status:** Needs your verification (SFTP is not activated on the Pi).

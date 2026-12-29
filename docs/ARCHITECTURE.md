@@ -30,6 +30,8 @@ Uploaded audio/video plays through `POST /api/files/:fileId/ticket` followed by 
 
 ## Current data model and persistence
 
+A user record may also hold `nickname`, `avatar` (`{file, version, type}`), `sftpName` and `authVersion`; records remain keyed by username and are re-keyed on rename. Avatar files are in `data/archive/avatars/`, so website backups include them; unreferenced files are removed at startup. `sftpName` keeps the SFTPGo account (and its quota use and home) stable across a rename, and `authVersion` makes the SFTP gateway drop connections opened before a password change. The database schema version is unchanged.
+
 `chat-server/server.js` caches these structures; durable collections are committed by `storage.js` through `durability-gate.js`:
 
 - `users`: keyed by username, with `userId`, `username`, salted password hash, registration date, and last-login time.

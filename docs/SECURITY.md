@@ -21,6 +21,13 @@ This remains a prototype and is **not ready for public hosting**. Current source
 - **Inline media:** message text is rendered as React text and `http`/`https` anchors, never as HTML. Links with embedded credentials are not embedded; YouTube hosts are matched exactly and the video ID is validated. Uploaded image previews reuse the authorized `GET /api/files/:fileId` request (bearer header, files not public) and a blob URL that is revoked when the message is unmounted. The blob type comes from an image/video/audio allowlist, so uploaded SVG and HTML are not rendered.
 - **Media streaming:** `<video>`/`<audio>` cannot send a bearer header, so they use a random ticket in the URL, never the session token ([tickets](../chat-server/media-tickets.js)). A ticket is bound to one file and one session, lasts 10 minutes and is held in memory. Each request re-checks the session, account expiry and message visibility; only audio/video extensions are served, inline with `nosniff`. Limits: anyone who obtains the URL within its lifetime can fetch that file while the session stays valid; logout or lost access stops new requests but not a response already being sent (at most one file, 25 MiB).
 
+### Profiles
+
+- `userId`, not the username, is the identity for sessions, messages, groups, DMs and file access, so a rename transfers nothing to another account. Renaming and password changes need the current password and are limited to 10 attempts per 15 minutes per account. A stolen session can still change the nickname and avatar.
+- Nicknames reject control, bidirectional and invisible characters and `@`/`#`, and are always shown with the `@username`. Look-alike letters in nicknames or usernames are not detected.
+- Avatars are accepted by content (never SVG), capped at 512 KiB, served only to signed-in users with `nosniff` and a sandboxing CSP. Pixel dimensions are not checked, so a crafted small file could be expensive for a viewer to decode. Every signed-in user can see every nickname and avatar.
+- A freed username can be registered or taken by someone else; the permanent `#userId` distinguishes them.
+
 ### Privacy note: external embeds
 
 Viewing a chat makes the viewer's browser contact Giphy, YouTube or whatever host a message links to, without a click. That host, chosen by the message sender, sees the viewer's IP address, browser details and request time. Images are requested without a referrer; the YouTube frame, and normally linked video/audio, send the chat site's origin (not the page path). A sender can also point an embed at an address on the viewer's own network, causing a plain GET from their browser. There is no setting to turn automatic embeds off and no media proxy.

@@ -21,6 +21,14 @@ The client address is the last `X-Forwarded-For` entry when the direct peer is l
 | `POST /api/logout` | Bearer token | Revokes that token, disconnects its sockets, returns `204`. |
 | `POST /api/invites` | User bearer token | Creates one random, single-use invite if fewer than two unexpired unused invites are outstanding for the caller. Expiry is three days. |
 | `GET /api/invites` | User bearer token | Lists the caller's active unused invites. Expired invites are cleaned up and release a slot. |
+| `GET /api/profile` | User bearer token | `{ userId, username, nickname, avatar }`; `avatar` is a version string or `null`. |
+| `POST /api/profile` | User bearer token | `{ nickname }`, 1–32 characters after trimming, or empty to clear. `400` for control, bidirectional-format or blank-filler characters and for `@`/`#` (and full-width forms). |
+| `POST /api/profile/username` | User bearer token | `{ username, currentPassword }`. Registration username rules. `403` wrong password; `409` if, ignoring case, the name belongs to another active or archived account or the administrator. `userId` and sessions are unchanged. |
+| `POST /api/profile/password` | User bearer token | `{ currentPassword, newPassword }` (8–128). `403` wrong password. Ends the account's other sessions, sockets and SFTP connections. |
+| `POST /api/profile/avatar` | User bearer token | Raw image body, at most 512 KiB (`413`). PNG, JPEG, GIF or WebP judged by content (`415`). Replaces the previous avatar. 20 requests/15 minutes per account. |
+| `POST /api/profile/avatar/remove` | User bearer token | Deletes the avatar. |
+| `GET /api/users/profiles?ids=id1,id2` | User bearer token | `{ [id]: { username, nickname, avatar } }` for up to 100 IDs; archived or unknown accounts have no nickname or avatar. |
+| `GET /api/users/:userId/avatar` | User bearer token | Image bytes with its type, `nosniff`, a sandboxing CSP and `no-store`; `404` if none. |
 | `DELETE /api/account` | User bearer token | Archives the account, removes group membership, revokes all sessions and invites, disconnects sockets, and releases the username. Existing authored messages remain and display as `已注銷用戶`. |
 | `GET /api/dm-requests` | User bearer token | Lists incoming pending requests with the first message preview. |
 | `POST /api/dm-requests/:userId/accept` | User bearer token | Accepts an incoming request, reveals queued messages, and allows normal two-way messaging. |
@@ -52,6 +60,10 @@ The client address is the last `X-Forwarded-For` entry when the direct peer is l
 Known authorization exceptions: private attachment access currently checks participation, not pending/rejected message visibility; a known file ID can therefore bypass that visibility rule. An established socket also refreshes account activity before checking inactivity, allowing revival when inactivity is configured shorter than session lifetime. See the [confirmed findings](AUTHORIZATION_REVIEW.md); these are defects, not intended policies. The upload client sends bearer authentication for init, each chunk, and completion, and does not submit a trusted `userId`.
 
 Errors use JSON `{ error: ... }` (logout is `204`); common statuses include `400` invalid input/invite, `401` missing/expired authentication, `403` denied access/origin, `404` missing resource, `409` conflict, `410` expired file, `413` oversized JSON, and `429` rate/quota limit. A private-message send uses a Socket.IO acknowledgement `{ ok, error?, code?, pending? }`; denied friend requests use the generic text `訊息未發送：用戶未接受好友請求`. Self-messages are rejected. The first message is delivered immediately; up to five follow-ups are hidden from the recipient until acceptance.
+
+Username and password changes share a budget of 10 requests per 15 minutes per account (`429`), successful or not.
+
+The `user:profile` Socket.IO event `{ userId }` is broadcast to signed-in sockets when a nickname, username or avatar changes.
 
 ## Socket.IO
 
