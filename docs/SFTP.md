@@ -25,6 +25,20 @@ No account has SFTP until the administrator approves it, including accounts that
 
 **Rollback:** an older website ignores `sftpAccess` (it keeps the field) and opens SFTP to **every** account, including declined and turned-off ones, and gives each a space. Stop the SFTP supervisor before rolling back. Upgrade or roll back the website and supervisor together: an older supervisor re-enables the SFTPGo user of a turned-off account (the website still refuses it) and does not close its idle connections.
 
+## Re-review before activation (2026-12-29)
+
+Independent review of `7a5988a`. Verdict: **do not activate while it would run as `spi`**, which has passwordless `sudo`. No way to sign in or get a home without approval was found.
+
+| Severity | Open finding |
+| --- | --- |
+| HIGH | Running as `spi`, a compromise of the gateway or SFTPGo becomes root. Needs a dedicated account without `sudo`, and a change so the website does not create or `chmod` an `SFTP_ROOT` it does not own. |
+| HIGH | Quotas do not hold across parallel open files (10.8 MB accepted on a 1 MB quota) and there is no global limit. Needs `SFTP_ROOT` on a fixed-size filesystem. |
+| MEDIUM | Restoring a website backup gives spaces new IDs; with fewer homes than the hold thresholds the old files are purged at once. Copy `SFTP_ROOT/homes` before any restore. |
+| LOW | A service start slower than 2.5 s never succeeds. Website logout does not end SFTP sessions. An empty space shows usage as unavailable. |
+| Operations | Nothing starts the supervisor at boot; a stale `.supervisor-lock` needs manual removal. |
+
+Conditions to activate: the first two rows fixed, `SFTP_BIND` set to the Tailscale IPv4 address, and Tailscale access for friends limited to ports 8443 and 2022.
+
 ## Account and storage behavior
 
 - For approved accounts, the gateway checks chat username/password against the chat server's current verifier, then obtains a random five-second, single-use upstream credential. SFTPGo's external hook redeems that ticket; it never accepts the website password directly, so connecting to its loopback port cannot bypass activity mediation. Upstream authentication refreshes login activity. SFTPGo maintains a hash of its last ephemeral ticket, not the website password; every login calls the hook (no auth cache, alternative key/certificate login or fallback). Website bearer tokens and administrator credentials are not SFTP credentials.
