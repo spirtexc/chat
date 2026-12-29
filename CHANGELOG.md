@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- The invitation card no longer shows "You have no invitation slots available" above your existing codes. Needs a UI rebuild. Commit: `c9dbadd`.
+
 - SFTP: large or many pipelined uploads and downloads no longer drop the connection, and the OpenSSH `sftp` client now connects and exits normally. SFTP is still not activated. Commits: `9f95b3f`, `fac114a`.
 
 - **Invite** now opens a card with the full code, a Copy button, whether it is unused, used or expired, and its expiry time, instead of a browser pop-up. Your outstanding codes are listed there too, and administrators can open a code from the invitation list with **Show**. Needs a UI rebuild. Commit: `1d03fa3`.
