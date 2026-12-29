@@ -4,6 +4,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Invitation code card
+
+- **Status:** Needs your verification
+- **Request:** "when click invite popup a card user will see the status then i can copy"
+- **Behavior / acceptance criteria:** Invite opens an in-page card, not a browser alert, with the full code, Copy with visible feedback and manual-copy fallback, unused/used/expired status kept current, expiry time and Close/Escape. Outstanding codes can be seen again through Invite; administrators can open any inventory code with **Show**. No new code storage or server exposure.
+- **Implementation:** `1d03fa3`, local branch `chat-admin`.
+- **Verification (2026-12-29):** UI tests (19) and `authorization.test.js` (7) passed on the Pi and the UI built there. In a desktop browser with mocked API responses: card from Invite, two codes plus the no-slots message, copy success (stubbed clipboard) and failure fallback, used and expired status updates, Escape, and administrator Show with a status change. Not checked: phones, a real system clipboard, or the card against the real server in a browser.
+- **Activation:** Not activated. Needs a UI rebuild.
+
 ### Stream uploaded video and audio; show link-only messages as media
 
 - **Status:** Needs your verification

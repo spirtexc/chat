@@ -70,6 +70,12 @@ The message list opens at the latest message and follows new content only while 
 
 Refresh this snapshot whenever behavior changes. Preserve the distinction between **intended**, **implemented**, and **verified** behavior; list actual check results separately in the relevant guide or changelog.
 
+## Invitation card
+
+The chat page's **Invite** button creates a code and opens a card ([component](../chat-ui/src/components/InviteCard.jsx)) listing the user's outstanding codes, each with its status, expiry time and a Copy button. The new code is also copied automatically when the browser allows it; if copying fails the code is selected for manual copying. When both slots are taken the card shows that message and the existing codes. While the card is open and the page visible, status refreshes every 5 seconds: the server lists only outstanding codes, so one that disappears before expiry is shown as used. Used and expired codes are not listed again after the card is closed. Escape or Close dismisses it.
+
+In the administrator inventory, **Show** opens the same card for any listed code, with the status reported by the server (including revoked).
+
 ## Invitation inventory
 
 The administrator registration-invitations page lists durable code history with generator, generation/expiry times, masked first/last three token characters, and active/expired/redeemed/revoked status. Unusable rows (expired, redeemed and revoked) are hidden by default; the “Show unusable codes” checkbox includes them. Redeemed records retain that status after original expiry. Each table header toggles ascending/descending sorting; dates use numeric timestamps. History survives browser and backend restarts in the local durable implementation. Clicking a masked token copies its full original code through an admin-only on-demand endpoint; the list stays masked. Newly generated batches also remain copyable in the generating browser session. Success notices close after five seconds or section navigation. See [Administrator interface](ADMIN_UI.md).
