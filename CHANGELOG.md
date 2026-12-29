@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- SFTP: large or many pipelined uploads and downloads no longer drop the connection, and the OpenSSH `sftp` client now connects and exits normally. SFTP is still not activated. Commits: `9f95b3f`, `fac114a`.
+
 - **Invite** now opens a card with the full code, a Copy button, whether it is unused, used or expired, and its expiry time, instead of a browser pop-up. Your outstanding codes are listed there too, and administrators can open a code from the invitation list with **Show**. Needs a UI rebuild. Commit: `1d03fa3`.
 
 - Uploaded videos and audio now stream: playback starts before the download finishes and you can seek. A message that is only a YouTube, image or video link shows just the player or image with an "Open original" link. Needs a UI rebuild and backend restart. Commit: `a71c298`.
