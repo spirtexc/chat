@@ -2,3 +2,4 @@
 docs/run.bat text eol=crlf
 docs/run.sh text eol=lf
 scripts/*.sh text eol=lf
+deploy/vm/* text eol=lf
