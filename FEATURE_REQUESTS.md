@@ -4,6 +4,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Stream uploaded video and audio; show link-only messages as media
+
+- **Status:** Needs your verification
+- **Request:** Videos should play while downloading. A message containing only a YouTube/GIF link should show just the video or image.
+- **Behavior / acceptance criteria:** Uploaded video/audio plays before the download ends and can seek, without the session token in any URL; DM visibility, logout, expiry and account deletion still apply to each request. A single embeddable link with no other text shows only the embed plus **Open original**, falling back to the link if loading fails.
+- **Implementation:** `a71c298`, local branch `chat-admin`.
+- **Verification (2026-12-29):** All server test files (run one at a time; one SFTP test skipped) and UI tests passed on the Pi, and the UI built there. In a desktop browser with a mocked ticket and local Range server: playback with 16 s of 120 s buffered, seek, recovery with a new ticket after a forced player error, and link-only image/YouTube/broken-link messages. Not checked: phones (including iOS Safari) and the player against the real server in a browser.
+- **Activation:** Not activated. Needs a UI rebuild and backend restart.
+
 ### Built UI and start on boot
 
 - **Status:** Needs your verification (live on the Pi since 2026-12-28; an actual reboot not yet tested).

@@ -26,6 +26,8 @@ Group creation adds the authenticated creator as the initial member. A current m
 
 `uploadService.js` computes a SHA-256 digest, calls `/api/upload/init`, sends sequential raw binary chunks, and calls `/api/upload/complete`. The server verifies assembled size/hash before publishing/fsyncing bytes to the upload store. Completed files expire seven days after upload completion; download then returns `410` and message metadata marks the file `已過期`. Expiry copies file bytes to protected archive staging, which is compressed into weekly bundles and monthly bundles. Temporary upload cleanup skips active chunks/completions. Restart loses interrupted-upload state only; committed file metadata and bytes persist. Backend-confirmed missing bytes persist as unavailable status. Limits and cleanup settings are in [Operations](OPERATIONS.md).
 
+Uploaded audio/video plays through `POST /api/files/:fileId/ticket` followed by ranged `GET /api/media/:fileId`. The media route sits ahead of the `/api` rate limit and storage-transaction middleware: it takes the writer lock only for its access check, so a long stream does not block writes.
+
 ## Current data model and persistence
 
 `chat-server/server.js` caches these structures; durable collections are committed by `storage.js` through `durability-gate.js`:

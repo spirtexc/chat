@@ -33,7 +33,9 @@
 | Link ending in mp4, webm, or mp3, wav, ogg, m4a, aac, flac, opus | Video or audio player |
 | YouTube `watch`, `youtu.be` or `shorts` link on an exact YouTube host with a valid video ID | `youtube-nocookie.com` player, no autoplay |
 | Uploaded image (also bmp) | Inline image, fetched when scrolled near |
-| Uploaded video (also m4v, mov, ogv) or audio | Play button; the whole file (up to 25 MiB) is downloaded before playback |
+| Uploaded video (also m4v, mov, ogv) or audio | Player that streams while downloading and can seek, loaded when scrolled near |
+
+A message that is only one embeddable link (image, video, audio or YouTube) shows the player or image without the URL text, with an **Open original** link; if the image or file fails to load, the normal link is shown instead. A YouTube frame does not report failures, so an unavailable video shows YouTube's own message.
 
 Up to 20 links per message are embedded, repeats included. Links glued together are split at each inner `http(s)://`, unless punctuation such as `=`, `/`, `?` or `#` before it shows it belongs to the outer URL. Uploaded types are chosen by filename extension, and codec support depends on the browser; Download remains. Expired or missing files are not previewed. A linked embed that fails to load is hidden and its link remains; `http` media may be blocked on an `https` page. The request list in the sidebar still shows plain text.
 
