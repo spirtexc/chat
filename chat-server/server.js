@@ -1774,7 +1774,8 @@ io.on('connection', (socket) => {
         if (!['public', 'group', 'private'].includes(msg.targetType)) { ack({ ok: false, error: 'Invalid target type' }); return; }
         if (msg.targetType === 'public' && msg.targetId !== 'public') { ack({ ok: false, error: 'Invalid target' }); return; }
         if (msg.targetType === 'group' && !DB.groups.some(g => g.id === msg.targetId && g.members.includes(socket.userId))) { ack({ ok: false, error: 'Group membership required' }); return; }
-        if (msg.targetType === 'private' && msg.targetId === socket.userId) { ack({ ok: false, error: 'Cannot message yourself' }); return; }
+        // A private chat with oneself is the saved-messages chat: no DM request, relation or limit.
+        const toSelf = msg.targetType === 'private' && msg.targetId === socket.userId;
         if (msg.targetType === 'private' && !findActiveUserById(msg.targetId)) { ack({ ok: false, error: 'Recipient account is unavailable' }); return; }
         if (msg.fileId && (!DB.files[msg.fileId] || DB.files[msg.fileId].missing || DB.files[msg.fileId].expired || Date.now() >= DB.files[msg.fileId].expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
         const fullMsg = {
@@ -1792,7 +1793,7 @@ io.on('connection', (socket) => {
 
         let relation;
         let isFirstRequestMessage = false;
-        if (msg.targetType === 'private') {
+        if (msg.targetType === 'private' && !toSelf) {
             const key = relationKey(socket.userId, msg.targetId);
             relation = DB.dmRelations[key];
             if (relation?.status === 'rejected') { ack({ ok: false, error: DM_FAILURE_TEXT, code: 'friend_request_not_accepted' }); return; }
@@ -1823,7 +1824,8 @@ io.on('connection', (socket) => {
 
         if (msg.targetType === 'public') io.emit('message:new', fullMsg);
         else if (msg.targetType === 'group') io.to(`group:${msg.targetId}`).emit('message:new', fullMsg);
-        else if (relation?.status === 'pending' && !isFirstRequestMessage) io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
+        // One emit for a self message, so no tab receives it twice.
+        else if (toSelf || (relation?.status === 'pending' && !isFirstRequestMessage)) io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
         else {
             io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
             io.to(`user:${msg.targetId}`).emit('message:new', fullMsg);

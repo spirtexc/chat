@@ -5,6 +5,7 @@ import { uploadService } from '../services/uploadService';
 import { useStickyScroll } from '../utils/useStickyScroll';
 import { Avatar, NameTag } from './Avatar';
 import { useT } from '../utils/i18n';
+import { isSavedChat } from '../utils/chat';
 
 export default function ChatWindow({ activeChat, messages, currentUser, profiles, onSendMessage, onAddMember, onViewMembers }) {
   const t = useT();
@@ -44,7 +45,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, profiles
       // Let's send a system-like message or just the filename as text if user didn't type anything.
       // Actually ChatInput treats them separate. 
       // Let's just send the fileId with "Sent a file: name" as text for fallback compatibility.
-      onSendMessage("", fileId); // Send empty text, but with fileId
+      onSendMessage("", fileId, file.name); // Send empty text, but with fileId
 
     } catch (error) {
       console.error("Upload failed", error);
@@ -57,7 +58,9 @@ export default function ChatWindow({ activeChat, messages, currentUser, profiles
     <div className="chat-window">
       <header className="chat-header">
         <div className="chat-info">
-          <h2>{activeChat.type === 'private'
+          <h2>{isSavedChat(activeChat, currentUser.userId)
+            ? <><Avatar userId={activeChat.id} profile={profiles[activeChat.id]} size={28} /> {t('savedMessages')}</>
+            : activeChat.type === 'private'
             ? <><Avatar userId={activeChat.id} profile={profiles[activeChat.id]} size={28} /> <NameTag profile={profiles[activeChat.id]} fallback={activeChat.name} /></>
             : activeChat.type === 'public' ? t('publicChat') : activeChat.name}</h2>
           <span className="chat-type">{t({ group: 'typeGroup', private: 'typePrivate', public: 'typePublic' }[activeChat.type])}</span>

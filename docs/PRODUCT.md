@@ -17,7 +17,9 @@
 - Public messages target `targetType=public`, `targetId=public`.
 - A group has a generated ID, name, and member user IDs; the creator starts as a member. Group access should be limited to members.
 - A private conversation is between two user IDs; routing must not depend on ambiguous username matches.
-- First-contact DM delivers one message, with up to five later messages held from the recipient until acceptance. Rejection hides queued messages and later sends fail with a generic reason. Self-messages are rejected.
+- First-contact DM delivers one message, with up to five later messages held from the recipient until acceptance. Rejection hides queued messages and later sends fail with a generic reason.
+- A private chat with yourself is **Saved messages / 收藏**, for notes and files. Start it with **+** under Private and your own username; it appears in the list after the first message. It has no message request or pending limit, is visible only to you, and files in it still expire after seven days ([contract](API.md#saved-messages)).
+- A refused send shows its reason under the bubble; a refused file also shows its name. Reasons written by the server are not translated, except the message-request one. Refused bubbles are kept only until the page is reloaded.
 
 ### Files
 

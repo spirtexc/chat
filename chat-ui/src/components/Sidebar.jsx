@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Avatar, NameTag } from './Avatar';
 import { useT } from '../utils/i18n';
+import { isSavedChat } from '../utils/chat';
 
 export default function Sidebar({ session, chats, activeChat, onSelectChat, onCreateGroup, onCreatePrivate, dmRequests = [], onDMRequestDecision, isOpen, onClose, profiles = {} }) {
     const t = useT();
@@ -80,7 +81,7 @@ export default function Sidebar({ session, chats, activeChat, onSelectChat, onCr
                             onClick={() => onSelectChat(p)}
                         >
                             <Avatar userId={p.id} profile={profiles[p.id]} size={22} />{' '}
-                            <NameTag profile={profiles[p.id]} fallback={p.name} />
+                            {isSavedChat(p, session.userId) ? t('savedMessages') : <NameTag profile={profiles[p.id]} fallback={p.name} />}
                         </div>
                     ))}
                 </div>

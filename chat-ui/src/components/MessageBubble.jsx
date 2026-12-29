@@ -4,6 +4,7 @@ import { embedsFor, soleEmbed, splitLinks, uploadedMedia } from '../utils/media'
 import { LinkEmbed, UploadedMedia } from './MessageMedia';
 import { Avatar, NameTag } from './Avatar';
 import { useT } from '../utils/i18n';
+import { failureReason } from '../utils/chat';
 
 export default function MessageBubble({ message, isOwn, sender }) {
   const t = useT();
@@ -72,9 +73,13 @@ export default function MessageBubble({ message, isOwn, sender }) {
               </div>
               {!sole && embeds.map((media, index) => <LinkEmbed key={`${index}:${media.src}`} media={media} />)}
             </>
-          ) : (message.sendFailed ? t('notSent') : '')}
-          {message.sendFailed && <span className="send-failed" title={message.sendError || message.error}>❗</span>}
+          ) : message.sentFile ? `📎 ${message.failedFileName || t('unknownFile')}`
+            : (message.sendFailed ? t('notSent') : '')}
+          {message.sendFailed && <span className="send-failed" aria-hidden="true">❗</span>}
         </div>
+        {message.sendFailed && <div className="send-error" role="alert">
+          {message.sentFile && `${t('fileNotSent')} · `}{failureReason(message, t)}
+        </div>}
         <div className="timestamp">{time}</div>
       </div>
 
@@ -151,7 +156,8 @@ export default function MessageBubble({ message, isOwn, sender }) {
         }
 
         .bubble.failed { position: relative; padding-right: 2rem; }
-        .send-failed { position: absolute; right: 0.55rem; top: 0.55rem; color: #ef4444; cursor: help; }
+        .send-failed { position: absolute; right: 0.55rem; top: 0.55rem; color: #ef4444; }
+        .send-error { color: #ef4444; font-size: 0.75rem; margin-top: 0.25rem; overflow-wrap: anywhere; }
 
         .file-attachment {
             display: flex;

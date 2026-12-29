@@ -13,6 +13,7 @@ import { clearAvatarCache } from './services/avatarCache';
 import { profileService } from './services/profileService';
 import { useProfiles } from './utils/useProfiles';
 import { plainName } from './utils/profile';
+import { failedMessage } from './utils/chat';
 import { useT } from './utils/i18n';
 
 function App() {
@@ -253,17 +254,13 @@ function App() {
     setIsSidebarOpen(false); // Close sidebar on mobile after selection
   };
 
-  const handleSendMessage = (text, fileId) => {
+  const handleSendMessage = (text, fileId, fileName) => {
     if (!activeChat || !session) return;
     const target = activeChat;
     chatService.sendMessage(session.userId, target.id, target.type, text, fileId).then(result => {
       if (!authService.isCurrentSession(session.token)) return;
       if (result?.ok) return;
-      setFailedMessages(prev => [...prev, {
-        id: `failed-${Date.now()}-${Math.random()}`, senderId: session.userId,
-        targetId: target.id, targetType: target.type, content: text, timestamp: Date.now(),
-        sendFailed: true, error: result?.error || '訊息未發送：用戶未接受好友請求'
-      }]);
+      setFailedMessages(prev => [...prev, failedMessage({ senderId: session.userId, target, text, fileId, fileName, result })]);
     }).catch(() => {});
     // Optimistic update or wait for socket? 
     // Socket will come back fast. Let's wait for socket for simplicity or optimistic.

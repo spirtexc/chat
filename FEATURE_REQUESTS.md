@@ -4,6 +4,17 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Saved messages: send to yourself
+
+- **Status:** Needs your verification (not deployed).
+- **Request:** A user may message themself, as a "saved messages / favourites" chat for notes and files; failed sends should say why.
+- **Behavior:** A private chat with yourself is labelled **Saved messages / 收藏** in the three interface languages. Text and files are sent without a message request or pending limit and only you can read them. A refused send shows its reason under the bubble, and a refused file shows its name.
+- **Acceptance criteria:**
+  - Each message is delivered once to each of your open tabs; history holds only your own notes and survives reload, restart, username change, account restore and backup restore.
+  - The chat is listed under Private after the first message and never under Message requests.
+  - File access, expiry, instant upload and rate limits apply as usual; access between different users is unchanged.
+- **To verify:** after deployment, press **+** under Private, enter your own username, send text and a file from two tabs, reload, and switch the interface language.
+
 ### Instant upload of files the server already has
 
 - **Status:** Needs your verification (not deployed).

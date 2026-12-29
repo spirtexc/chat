@@ -62,11 +62,15 @@ The client address is the last `X-Forwarded-For` entry when the direct peer is l
 
 Known authorization exceptions: private attachment access currently checks participation, not pending/rejected message visibility; a known file ID can therefore bypass that visibility rule. An established socket also refreshes account activity before checking inactivity, allowing revival when inactivity is configured shorter than session lifetime. See the [confirmed findings](AUTHORIZATION_REVIEW.md); these are defects, not intended policies. The upload client sends bearer authentication for init, each chunk, and completion, and does not submit a trusted `userId`.
 
-Errors use JSON `{ error: ... }` (logout is `204`); common statuses include `400` invalid input/invite, `401` missing/expired authentication, `403` denied access/origin, `404` missing resource, `409` conflict, `410` expired file, `413` oversized JSON, and `429` rate/quota limit. A private-message send uses a Socket.IO acknowledgement `{ ok, error?, code?, pending? }`; denied friend requests use the generic text `訊息未發送：用戶未接受好友請求`. Self-messages are rejected. The first message is delivered immediately; up to five follow-ups are hidden from the recipient until acceptance.
+Errors use JSON `{ error: ... }` (logout is `204`); common statuses include `400` invalid input/invite, `401` missing/expired authentication, `403` denied access/origin, `404` missing resource, `409` conflict, `410` expired file, `413` oversized JSON, and `429` rate/quota limit. A private-message send uses a Socket.IO acknowledgement `{ ok, error?, code?, pending? }`; denied friend requests use the generic text `訊息未發送：用戶未接受好友請求`. The first message is delivered immediately; up to five follow-ups are hidden from the recipient until acceptance. A private message whose `targetId` is the sender's own ID is a [saved message](#saved-messages).
 
 Username and password changes share a budget of 10 requests per 15 minutes per account (`429`), successful or not.
 
 The `user:profile` Socket.IO event `{ userId }` is broadcast to signed-in sockets when a nickname, username or avatar changes.
+
+## Saved messages
+
+`message:send` with `targetType: "private"` and your own user ID as `targetId` stores a note or file for yourself. No DM relation or message request is created and there is no pending limit; the ordinary content, attachment and rate checks apply. `message:new` is emitted once to each of your own sockets and to nobody else. `GET /api/messages` with your own ID returns only these messages, `GET /api/chats` lists the chat under your ID once it has a message, and only you gain access to an attachment through it. They follow message retention, the seven-day file expiry, account archive/restore and backup like other private messages ([tests](../chat-server/self-messages.test.js)).
 
 ## Instant upload
 
