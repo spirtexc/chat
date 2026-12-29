@@ -1,0 +1,12 @@
+[Unit]
+Description=Log new connections to ports 22, 80 and 443
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/chat/incoming-log.nft
+ExecStop=/usr/sbin/nft delete table inet chatlog
+
+[Install]
+WantedBy=multi-user.target

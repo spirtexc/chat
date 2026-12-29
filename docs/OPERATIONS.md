@@ -127,3 +127,7 @@ Upgrading to SFTP on request: rebuild the UI and restart the website and the sup
 Upgrading a setup from before the hardening: restart the website and the supervisor together (the supervisor refuses a website that reports no installation ID). This adds `CHAT_DATA_DIR/sftp-activity.sqlite`, an `installationId` row in `identity.sqlite`, `SFTP_ROOT/installation.json` and a `held` mark in `spaces.json`; the database schema version is unchanged. Before rolling back, stop the supervisor and resolve any held homes: the previous supervisor ignores the mark and deletes them. The previous website ignores `sftp-activity.sqlite`, so SFTP activity from about the last minute before the rollback is lost.
 
 **Do not activate before independent re-review of the activity gateway/expiry repair and owner verification.** The optional service is not installed/activated by website startup. Follow [SFTP operator setup and activation gate](SFTP.md) before enabling its environment, and review [actual verification/limits](SFTP_VERIFICATION.md). Never start its SFTPGo binary outside the owning supervisor. Do not change live process managers, ports, identity, root or secrets without inspecting current state and separately coordinating activation. Stop/contain supervisor, both Python guardians, gateway and SFTPGo before personal-space recovery; preserve the external tombstone ledger so a website restore cannot revive old personal data.
+
+## Public server
+
+Setup files and backup procedure for an internet-facing host: [deploy/vm](../deploy/vm/README.md).
