@@ -4,6 +4,19 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Fix the sign-in bypass after a rollback
+
+- **Status:** Needs your verification.
+- **Request:** "修复并部署" (fix and deploy the high-severity authentication bypass).
+- **Behavior:** Only the exact token a sign-in returned opens a session, also after a failed or rolled-back request. Files with Chinese or other non-Latin-1 names download with their names. Malformed inputs are refused instead of causing a server error.
+- **Acceptance criteria:**
+  - After a forced rollback, built-in property names get `401` on administrator and user routes and are refused by Socket.IO.
+  - A socket token that is not a string is refused, before and after logout, without a server error.
+  - A Chinese-named file downloads with the same bytes and its name.
+- **Details:** [Security status](docs/SECURITY.md#fixed-sign-in-bypass-after-a-rolled-back-transaction).
+- **Activation:** Not deployed by this change.
+- **To verify after deployment:** sign in again, open `/admin`, and download a file with a Chinese name.
+
 ### Saved messages: send to yourself
 
 - **Status:** Needs your verification.

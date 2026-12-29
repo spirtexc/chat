@@ -32,7 +32,7 @@ function canSeeMessage(state, userId, message) {
 }
 
 function canAccessFile(state, userId, fileId) {
-    const file = state.files[fileId];
+    const file = Object.hasOwn(state.files, fileId) ? state.files[fileId] : null;
     if (!file) return false;
     return file.createdBy === userId ||
         state.messages.some(message => message.fileId === fileId && canSeeMessage(state, userId, message));

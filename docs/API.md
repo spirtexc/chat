@@ -50,7 +50,7 @@ The client address is the last `X-Forwarded-For` entry when the direct peer is l
 | `POST /api/groups` | Bearer token | Accepts `{ name }`; creates a group with the caller as its first member and returns the group object. |
 | `POST /api/groups/:id/members` | Bearer token | Accepts `{ inputId }` as an exact username or `#userId`. Any current group member may add an existing user. Returns `{ success: true }`, or `{ success: false, message: "Already member" }` if already present. |
 | `GET /api/users/resolve?identifier=...` | Bearer token | Resolves an exact username or `#userId` to `{ userId, username }`; this is not prefix search. |
-| `GET /api/users/names?ids=id1,id2` | Bearer token | Returns an object mapping up to 100 comma-separated user IDs to display names. |
+| `GET /api/users/names?ids=id1,id2` | Bearer token | Returns an object mapping up to 100 comma-separated user IDs to display names. A repeated `ids` parameter is `400`. |
 | `GET /api/messages?targetId=...&targetType=...` | Bearer token | Returns history for `public`, a group (members only), or the caller's private conversation with the target ID. |
 | `POST /api/upload/init` | Bearer token | Accepts `{ filename, size, mime, hash }`; max file size 25 MiB. Limits outstanding uploads to 3 and 50 MiB per user, and 100 and 512 MiB globally. Returns `{ uploadId, exists: false, proof: { nonce, expiresAt } }`, whether or not the content is stored. It no longer returns an existing `fileId`. |
 | `POST /api/upload/proof` | Bearer token | Accepts `{ uploadId, proof }` for [instant upload](#instant-upload). Returns `{ fileId, success: true }`, or `409` to upload the chunks instead. `403` another user's upload, `404` unknown upload, `429` over 30 requests/10 minutes per account. |
@@ -58,9 +58,11 @@ The client address is the last `X-Forwarded-For` entry when the direct peer is l
 | `POST /api/upload/complete` | Bearer token | Accepts `{ uploadId }`; requires all chunks in order and verifies final size and SHA-256 before returning `{ fileId, success: true }`. Content already stored is not written again. |
 | `POST /api/files/:fileId/ticket` | Bearer token | For an accessible audio/video file, returns `{ url, expiresAt }`, where `url` is `/api/media/:fileId?ticket=...`. The ticket is valid 10 minutes (`MEDIA_TICKET_TTL_MS`), for that file and session only; at most 100 are kept per session. `403` no access, `404` unknown, `410` expired/missing, `415` not a streamable type. |
 | `GET /api/media/:fileId?ticket=...` | Media ticket | Streams inline with `Accept-Ranges`, single-range `206`, `416`, a media `Content-Type` chosen by extension and `Cache-Control: private, no-store`. Every request re-checks the ticket, session, account and file access: `401`, `403`, `410`, `415` as above. Limited to 600 requests/minute per account (invalid tickets share the 300/minute client-address budget). Does not count as account activity. |
-| `GET /api/files/:fileId` | Bearer token | Downloads as `application/octet-stream` with a sanitized attachment filename. Access is allowed to the creator or a user with access through a message attachment in a public chat, their private conversation, or a group they belong to. Completed files expire seven days after completion; expired downloads return `410 { error: "File expired" }`. |
+| `GET /api/files/:fileId` | Bearer token | Downloads as `application/octet-stream`. `Content-Disposition` carries an ASCII fallback `filename` (other characters become `_`) and the full name as `filename*=UTF-8''...` (RFC 5987). Access is allowed to the creator or a user with access through a message attachment in a public chat, their private conversation, or a group they belong to. Completed files expire seven days after completion; expired downloads return `410 { error: "File expired" }`. |
 
 Known authorization exceptions: private attachment access currently checks participation, not pending/rejected message visibility; a known file ID can therefore bypass that visibility rule. An established socket also refreshes account activity before checking inactivity, allowing revival when inactivity is configured shorter than session lifetime. See the [confirmed findings](AUTHORIZATION_REVIEW.md); these are defects, not intended policies. The upload client sends bearer authentication for init, each chunk, and completion, and does not submit a trusted `userId`.
+
+Text inputs (names, IDs, codes, hashes, upload and chunk parameters) must be single strings; arrays and objects are refused, with `400` where they would otherwise select or process something.
 
 Errors use JSON `{ error: ... }` (logout is `204`); common statuses include `400` invalid input/invite, `401` missing/expired authentication, `403` denied access/origin, `404` missing resource, `409` conflict, `410` expired file, `413` oversized JSON, and `429` rate/quota limit. A private-message send uses a Socket.IO acknowledgement `{ ok, error?, code?, pending? }`; denied friend requests use the generic text `訊息未發送：用戶未接受好友請求`. The first message is delivered immediately; up to five follow-ups are hidden from the recipient until acceptance. A private message whose `targetId` is the sender's own ID is a [saved message](#saved-messages).
 
@@ -82,7 +84,7 @@ Each upload allows one proof, whatever the outcome, within two minutes of `init`
 
 ### Connection and events
 
-Connect through the Vite `/socket.io` proxy in development. Supply the bearer token in the Socket.IO auth object. Expired/revoked sessions cannot connect; logout and session expiry disconnect existing sockets. An authenticated socket joins its user room and rooms for the user's current groups.
+Connect through the Vite `/socket.io` proxy in development. Supply the bearer token in the Socket.IO auth object as a string; any other type is refused. Expired/revoked sessions cannot connect; logout and session expiry disconnect existing sockets. An authenticated socket joins its user room and rooms for the user's current groups.
 
 | Direction | Event | Payload / effect |
 | --- | --- | --- |

@@ -49,7 +49,7 @@ app.use(cors({ origin: checkOrigin, methods: ['GET', 'POST'], allowedHeaders: ['
 function sessionBudget(req) {
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
     for (const [kind, sessions] of [['user', DB.sessions], ['admin', DB.adminSessions]]) {
-        const session = Object.hasOwn(sessions, token) ? sessions[token] : null;
+        const session = findSession(sessions, token);
         if (session && session.expiresAt > Date.now()) {
             return { key: `${kind}:${session.userId || session.username}`, limit: 900 };
         }
@@ -87,11 +87,11 @@ app.get('/api/media/:fileId', mediaLimit, async (req, res) => {
 
 function authorizeStream(value, fileId) {
     const ticket = mediaTickets.read(value, fileId);
-    const session = ticket && DB.sessions[ticket.sessionToken];
+    const session = ticket && findSession(DB.sessions, ticket.sessionToken);
     const user = session && session.userId === ticket.userId && session.expiresAt > Date.now() && findUserById(ticket.userId);
     if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) return { status: 401, error: 'Authentication required' };
     if (!userCanAccessFile(user.userId, fileId)) return { status: 403, error: 'File access denied' };
-    const file = DB.files[fileId];
+    const file = lookup(DB.files, fileId);
     if (file.expired || Date.now() >= file.expiresAt) return { status: 410, error: 'File expired' };
     if (file.missing) return { status: 410, error: 'File unavailable' };
     try {
@@ -159,6 +159,15 @@ const DB = {
 };
 
 // --- Utils ---
+// A request value selects an entry only if it is a string naming an own property.
+function lookup(map, key) {
+    return typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+// A session without a numeric deadline is no session.
+function findSession(map, token) {
+    const session = lookup(map, token);
+    return Number.isFinite(session?.expiresAt) ? session : undefined;
+}
 const generateId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
 const hashPassword = (pwd) => {
     const salt = crypto.randomBytes(16);
@@ -254,7 +263,7 @@ function loadAdminCredentials() {
 
 function requireAuth(req, res, next) {
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
-    const session = DB.sessions[token];
+    const session = findSession(DB.sessions, token);
     if (!session || session.expiresAt <= Date.now()) {
         if (session) delete DB.sessions[token];
         return res.status(401).json({ error: 'Authentication required' });
@@ -573,7 +582,7 @@ function bearer(req) {
 
 function requireAdmin(req, res, next) {
     const token = bearer(req);
-    const session = DB.adminSessions[token];
+    const session = findSession(DB.adminSessions, token);
     if (!session || session.expiresAt <= Date.now()) {
         if (session) delete DB.adminSessions[token];
         return res.status(401).json({ error: 'Administrator authentication required' });
@@ -675,7 +684,7 @@ function sftpControl(action, body) {
     const now = Date.now();
     if (action === 'begin' || action === 'finish') {
         const {username, space, token, success, version = 0} = body;
-        const user = DB.users[username];
+        const user = lookup(DB.users, username);
         if (!user || user.deletedAt || !sftp.approved(user) || version !== (user.authVersion || 0) || spaceOf(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
         if (action === 'finish') {
             if (typeof token !== 'string' || typeof success !== 'boolean' || !sftp.finish(user,token,success,now)) return null;
@@ -696,7 +705,7 @@ function sftpControl(action, body) {
     if (typeof username !== 'string' || username.length > nameLimit || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
     // The gateway authenticates by login name; SFTPGo calls back with the stable one.
     const user = action === 'auth'
-        ? Object.values(DB.users).find(item => !item.deletedAt && sftp.loginName(item) === username) : DB.users[username];
+        ? Object.values(DB.users).find(item => !item.deletedAt && sftp.loginName(item) === username) : lookup(DB.users, username);
     if (!user || !sftp.approved(user) || !user.sftpSpaceId || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(spaceOf(user)) || !sftpHealth.managed.has(spaceOf(user))) return null;
     if (action === 'auth') {
         if (!sftp.redeem(user,password,now)) return null;
@@ -746,7 +755,7 @@ app.post('/api/login', createRateLimiter({
         }
 
         const now = Date.now();
-        let user = DB.users[username];
+        let user = lookup(DB.users, username);
         if (user && (user.deletedAt || sftp.expired(user, ACCOUNT_INACTIVITY_MS, now))) {
             deleteAccount(user.userId, 'inactive');
             user = undefined;
@@ -769,7 +778,7 @@ app.post('/api/login', createRateLimiter({
             }
             cleanupInvites(now);
             const inviteCode = typeof req.body.inviteCode === 'string' ? req.body.inviteCode : '';
-            const invite = DB.invites[inviteCode];
+            const invite = lookup(DB.invites, inviteCode);
             if (!invite || invite.expiresAt <= now || (invite.createdBy !== 'admin' && !findUserById(invite.createdBy))) {
                 return res.status(400).json({ error: 'A valid invitation code is required' });
             }
@@ -837,7 +846,8 @@ app.post('/api/admin/logout', (req, res) => {
 });
 
 app.post('/api/admin/invites', (req, res) => {
-    const count = req.body?.count === undefined ? 1 : Number(req.body.count);
+    const requested = req.body?.count === undefined ? 1 : req.body.count;
+    const count = ['number', 'string'].includes(typeof requested) ? Number(requested) : NaN;
     if (!Number.isSafeInteger(count) || count < 1 || count > 1000) return res.status(400).json({ error: 'Invite count must be between 1 and 1000' });
     res.json({ invites: Array.from({ length: count }, () => createInvite('admin')) });
 });
@@ -1039,7 +1049,7 @@ function deleteAccount(userId, reason = 'manual') {
 }
 
 function restoreAccount(userId) {
-    const entry = DB.archivedUsers[userId] || DB.pendingAccountArchives[userId];
+    const entry = lookup(DB.archivedUsers, userId) || lookup(DB.pendingAccountArchives, userId);
     if (!entry) return { error: 'Archived account not found', status: 404 };
     const existing = DB.users[entry.user.username];
     if (existing && (!existing.deletedAt || existing.userId !== userId)) return { error: 'Username is already in use', status: 409 };
@@ -1262,7 +1272,7 @@ function getUserName(userId) {
     // Slow lookup but fine for memory db
     const user = Object.values(DB.users).find(u => u.userId === userId);
     if (user) return user.username;
-    return DB.archivedUsers[userId] || DB.pendingAccountArchives[userId] ? '已注銷用戶' : userId;
+    return lookup(DB.archivedUsers, userId) || lookup(DB.pendingAccountArchives, userId) ? '已注銷用戶' : userId;
 }
 
 app.get('/api/dm-requests', (req, res) => {
@@ -1304,7 +1314,7 @@ app.post('/api/dm-requests/:userId/:decision', (req, res) => {
 });
 
 app.post('/api/groups', (req, res) => {
-    const { name } = req.body;
+    const { name } = req.body || {};
     const creatorId = req.userId;
     if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Group name required' });
     const newGroup = {
@@ -1326,9 +1336,9 @@ app.post('/api/groups', (req, res) => {
 
 app.post('/api/groups/:id/members', (req, res) => {
     const { id } = req.params;
-    const { inputId } = req.body; // inputId could be username or #userId
+    const { inputId } = req.body || {}; // inputId could be username or #userId
 
-    if (!inputId) return res.status(400).json({ error: "Missing inputId" });
+    if (typeof inputId !== 'string' || !inputId) return res.status(400).json({ error: "Missing inputId" });
 
     const group = DB.groups.find(g => g.id === id);
     if (!group) return res.status(404).json({ error: "Group not found" });
@@ -1339,7 +1349,7 @@ app.post('/api/groups/:id/members', (req, res) => {
         const actualId = inputId.substring(1);
         targetUser = Object.values(DB.users).find(u => u.userId === actualId);
     } else {
-        targetUser = DB.users[inputId];
+        targetUser = lookup(DB.users, inputId);
     }
 
     if (!targetUser) {
@@ -1362,7 +1372,7 @@ app.post('/api/groups/:id/members', (req, res) => {
 
 app.get('/api/users/resolve', (req, res) => {
     let { identifier } = req.query;
-    if (!identifier || !identifier.trim()) return res.status(400).json({ error: "Missing identifier" });
+    if (typeof identifier !== 'string' || !identifier.trim()) return res.status(400).json({ error: "Missing identifier" });
 
     identifier = identifier.trim();
     let user;
@@ -1373,7 +1383,7 @@ app.get('/api/users/resolve', (req, res) => {
         user = Object.values(DB.users).find(u => u.userId === actualId);
     } else {
         // Username search
-        user = DB.users[identifier];
+        user = lookup(DB.users, identifier);
     }
 
     if (!user) {
@@ -1392,21 +1402,19 @@ app.get('/api/users/resolve', (req, res) => {
 app.get('/api/users/names', (req, res) => {
     // Helper to resolve specific IDs
     // The frontend sends ?ids=id1,id2
-    const ids = (req.query.ids || '').split(',').slice(0, 100);
-    const map = {};
-    ids.forEach(id => {
-        map[id] = getUserName(id);
-    });
-    res.json(map);
+    const { ids = '' } = req.query;
+    if (typeof ids !== 'string') return res.status(400).json({ error: 'ids must be one comma-separated value' });
+    // fromEntries defines own properties, so an ID like __proto__ stays a plain key.
+    res.json(Object.fromEntries(ids.split(',').slice(0, 100).map(id => [id, getUserName(id)])));
 });
 
 // --- File Upload Routes ---
 
 // 1. Init Upload
 app.post('/api/upload/init', (req, res) => {
-    const { filename, size, mime, hash } = req.body;
+    const { filename, size, mime, hash } = req.body || {};
     const userId = req.userId;
-    if (typeof filename !== 'string' || !filename.trim() || filename.length > 255 || !Number.isSafeInteger(size) || size < 0 || size > 25 * 1024 * 1024 || !/^[a-f0-9]{64}$/i.test(hash || '')) {
+    if (typeof filename !== 'string' || !filename.trim() || filename.length > 255 || !Number.isSafeInteger(size) || size < 0 || size > 25 * 1024 * 1024 || typeof hash !== 'string' || !/^[a-f0-9]{64}$/i.test(hash)) {
         return res.status(400).json({ error: 'Invalid upload metadata (maximum 25 MB)' });
     }
 
@@ -1463,7 +1471,8 @@ function addFileRecord(fileId, session, storedPath) {
 const proofLimit = createRateLimiter({ windowMs: 10 * 60_000, limit: 30, classify: req => ({ key: `proof:${req.userId}`, limit: 30 }) });
 app.post('/api/upload/proof', proofLimit, (req, res) => {
     const { uploadId, proof } = req.body || {};
-    const session = DB.uploads[uploadId];
+    if (typeof uploadId !== 'string') return res.status(400).json({ error: 'uploadId must be text' });
+    const session = lookup(DB.uploads, uploadId);
     if (!session) return res.status(404).json({ error: 'Session not found' });
     if (session.userId !== req.userId) return res.status(403).json({ error: 'Upload access denied' });
     if (session.completing) return res.status(409).json({ error: 'Upload is already completing' });
@@ -1490,11 +1499,12 @@ app.post('/api/upload/proof', proofLimit, (req, res) => {
 // The body is received to a .part file before the storage gate is taken; the
 // route below, under the gate, only records it.
 function chunkTarget(uploadId, chunkIndex, userId) {
-    const session = DB.uploads[uploadId];
+    if (typeof uploadId !== 'string' || typeof chunkIndex !== 'string') return { status: 400, error: 'uploadId and chunkIndex must each be given once' };
+    const session = lookup(DB.uploads, uploadId);
     if (!session) return { status: 404, error: 'Upload session not found' };
     if (session.userId !== userId) return { status: 403, error: 'Upload access denied' };
     if (session.completing) return { status: 409, error: 'Upload is completing' };
-    if (!/^\d{1,5}$/.test(String(chunkIndex)) || Number(chunkIndex) >= session.totalChunks) return { status: 400, error: 'Invalid chunk index' };
+    if (!/^\d{1,5}$/.test(chunkIndex) || Number(chunkIndex) >= session.totalChunks) return { status: 400, error: 'Invalid chunk index' };
     const index = Number(chunkIndex);
     const expectedBytes = index === session.totalChunks - 1 ? session.totalSize - index * 1024 * 1024 : 1024 * 1024;
     return { session, index, expectedBytes };
@@ -1503,7 +1513,7 @@ function chunkTarget(uploadId, chunkIndex, userId) {
 function receiveChunk(req, res, next) {
     // Read-only checks. Anything that fails is left for requireAuth and the route
     // to answer under the gate; the body is then never stored.
-    const login = DB.sessions[bearer(req)];
+    const login = findSession(DB.sessions, bearer(req));
     const user = login && login.expiresAt > Date.now() && findUserById(login.userId);
     if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) return next();
     const { uploadId, chunkIndex } = req.query;
@@ -1518,7 +1528,7 @@ function receiveChunk(req, res, next) {
     const release = () => {
         if (released) return; released = true;
         session.chunksWriting.delete(index);
-        DB.uploads[uploadId]?.chunksWriting.delete(index);
+        lookup(DB.uploads, uploadId)?.chunksWriting.delete(index);
         try { fs.rmSync(partPath, { force: true }); } catch {}
     };
     const limiter = new Transform({ transform(chunk, encoding, callback) {
@@ -1566,8 +1576,9 @@ app.post('/api/upload/chunk', (req, res) => {
 
 // 3. Complete Upload
 app.post('/api/upload/complete', async (req, res) => {
-    const { uploadId } = req.body;
-    const session = DB.uploads[uploadId];
+    const { uploadId } = req.body || {};
+    if (typeof uploadId !== 'string') return res.status(400).json({ error: 'uploadId must be text' });
+    const session = lookup(DB.uploads, uploadId);
 
     if (!session) return res.status(404).json({ error: "Session not found" });
     if (session.userId !== req.userId) return res.status(403).json({ error: 'Upload access denied' });
@@ -1623,7 +1634,7 @@ function userCanAccessFile(userId, fileId) {
 // A player URL for one audio/video file, valid for a few minutes.
 app.post('/api/files/:fileId/ticket', (req, res) => {
     const { fileId } = req.params;
-    const file = DB.files[fileId];
+    const file = lookup(DB.files, fileId);
     if (!file) return res.status(404).json({ error: 'File not found' });
     if (!userCanAccessFile(req.userId, fileId)) return res.status(403).json({ error: 'File access denied' });
     if (file.expired || file.missing || Date.now() >= file.expiresAt) return res.status(410).json({ error: 'File unavailable' });
@@ -1635,10 +1646,19 @@ app.post('/api/files/:fileId/ticket', (req, res) => {
     });
 });
 
+// Header values are ASCII: an ASCII fallback, then the real name per RFC 5987.
+function attachmentDisposition(originalName) {
+    // toWellFormed: a lone surrogate would make encodeURIComponent throw.
+    const name = path.basename(String(originalName)).toWellFormed();
+    const fallback = name.replace(/[^\x20-\x7e]|["\\]/gu, '_');
+    const encoded = encodeURIComponent(name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
 // 4. Get File
 app.get('/api/files/:fileId', (req, res) => {
     const { fileId } = req.params;
-    const file = DB.files[fileId];
+    const file = lookup(DB.files, fileId);
 
     if (!file) return res.status(404).json({ error: "File not found" });
 
@@ -1654,9 +1674,14 @@ app.get('/api/files/:fileId', (req, res) => {
         return res.status(410).json({error:'Physical file missing'});
     }
 
+    // Built first: nothing below may throw once the file is marked as downloading.
+    const disposition = attachmentDisposition(file.originalName);
+    if (res.destroyed) return res.end();
     DOWNLOADS_IN_PROGRESS.add(fileId);
     const stream = fs.createReadStream(file.path);
     stream.once('close', () => DOWNLOADS_IN_PROGRESS.delete(fileId));
+    // pipe() leaves the source open when the client goes away.
+    res.once('close', () => stream.destroy());
     stream.once('error', () => {
         DOWNLOADS_IN_PROGRESS.delete(fileId);
         console.error('[FILES] Download stream failed');
@@ -1664,7 +1689,7 @@ app.get('/api/files/:fileId', (req, res) => {
         else res.destroy();
     });
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file.originalName).replace(/["\\\r\n]/g, '_')}"`);
+    res.setHeader('Content-Disposition', disposition);
     stream.pipe(res);
 });
 
@@ -1722,7 +1747,7 @@ io.use((socket, next) => {
     const origin = socket.handshake.headers.origin;
     if (origin && !allowedOrigins.has(origin)) return next(new Error('Origin not allowed'));
     const token = socket.handshake.auth && socket.handshake.auth.token;
-    const session = token && DB.sessions[token];
+    const session = findSession(DB.sessions, token);
     if (!session || session.expiresAt <= Date.now()) return next(new Error('Authentication required'));
     const user = findUserById(session.userId);
     if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) {
@@ -1738,7 +1763,9 @@ io.use((socket, next) => {
 
 io.on('connection', (socket) => {
     console.log('User connected');
-    const activeSession = DB.sessions[socket.authToken];
+    const activeSession = findSession(DB.sessions, socket.authToken);
+    // Signed out between the handshake and this event.
+    if (!activeSession) return socket.disconnect(true);
     const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, activeSession.expiresAt - Date.now()));
     expiryTimer.unref?.();
     socket.join(`user:${socket.userId}`);
@@ -1748,7 +1775,7 @@ io.on('connection', (socket) => {
     socket.on('message:send', (msg, acknowledge) => {
       gate.run(() => {
         const ack = value => gate.defer(() => { if (typeof acknowledge === 'function') acknowledge(value); });
-        const activeSession = DB.sessions[socket.authToken];
+        const activeSession = findSession(DB.sessions, socket.authToken);
         if (!activeSession || activeSession.expiresAt <= Date.now()) {
             socket.disconnect(true);
             ack({ ok: false, error: 'Session expired' });
@@ -1777,7 +1804,8 @@ io.on('connection', (socket) => {
         // A private chat with oneself is the saved-messages chat: no DM request, relation or limit.
         const toSelf = msg.targetType === 'private' && msg.targetId === socket.userId;
         if (msg.targetType === 'private' && !findActiveUserById(msg.targetId)) { ack({ ok: false, error: 'Recipient account is unavailable' }); return; }
-        if (msg.fileId && (!DB.files[msg.fileId] || DB.files[msg.fileId].missing || DB.files[msg.fileId].expired || Date.now() >= DB.files[msg.fileId].expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
+        const attached = msg.fileId ? lookup(DB.files, msg.fileId) : null;
+        if (msg.fileId && (!attached || attached.missing || attached.expired || Date.now() >= attached.expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
         const fullMsg = {
             senderId: socket.userId,
             targetId: msg.targetId,

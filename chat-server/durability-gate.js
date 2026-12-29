@@ -1,5 +1,8 @@
 'use strict';
 const { AsyncLocalStorage } = require('node:async_hooks');
+// The keyed maps have no prototype, so a request value such as "constructor" never
+// finds an entry. A structured clone is a plain object and must be converted back.
+const restored = value => Array.isArray(value) ? value : Object.assign(Object.create(null), value);
 // Serializes every application writer, including async uploads/archive jobs and maintenance.
 class DurabilityGate {
     constructor(storage, state) { this.storage = storage; this.state = state; this.context = new AsyncLocalStorage(); this.busy = false; this.waiters = []; this.failed = false; }
@@ -39,7 +42,7 @@ class DurabilityGate {
         if (!ctx?.active) return;
         try { if (this.storage.db.inTransaction) this.storage.db.exec('ROLLBACK'); }
         catch (error) { this.failed = true; throw error; }
-        finally { for (const key of Object.keys(this.state)) this.state[key] = ctx.before[key]; this.storage.baseline = ctx.baseline; ctx.active = false; this.afterRollback?.(); }
+        finally { for (const key of Object.keys(this.state)) this.state[key] = restored(ctx.before[key]); this.storage.baseline = ctx.baseline; ctx.active = false; this.afterRollback?.(); }
     }
     hold() {
         const ctx = this.context.getStore();

@@ -21,6 +21,16 @@ This remains a prototype and is **not ready for public hosting**. Current source
 - **Inline media:** message text is rendered as React text and `http`/`https` anchors, never as HTML. Links with embedded credentials are not embedded; YouTube hosts are matched exactly and the video ID is validated. Uploaded image previews reuse the authorized `GET /api/files/:fileId` request (bearer header, files not public) and a blob URL that is revoked when the message is unmounted. The blob type comes from an image/video/audio allowlist, so uploaded SVG and HTML are not rendered.
 - **Media streaming:** `<video>`/`<audio>` cannot send a bearer header, so they use a random ticket in the URL, never the session token ([tickets](../chat-server/media-tickets.js)). A ticket is bound to one file and one session, lasts 10 minutes and is held in memory. Each request re-checks the session, account expiry and message visibility; only audio/video extensions are served, inline with `nosniff`. Limits: anyone who obtains the URL within its lifetime can fetch that file while the session stays valid; logout or lost access stops new requests but not a response already being sent (at most one file, 25 MiB).
 
+### Fixed: sign-in bypass after a rolled-back transaction
+
+Severity: high (full administrator access without credentials). Fixed in source; a running copy is protected only once it has been updated and restarted.
+
+- **What was wrong:** the session, account and file maps have no prototype, but rolling back a transaction restored them as ordinary objects. From then until restart, a token naming a built-in object property passed the administrator check on every `/api/admin` route. Anyone who could reach the site could cause such a rollback without signing in, through a malformed Socket.IO token. Ordinary request errors could cause one too.
+- **Related:** a Socket.IO token that was not a string (for example the real token inside an array) was accepted and survived logout. Downloading a file whose name is not Latin-1 failed with an error, which also rolled back.
+- **Fix:** rollback restores the maps without a prototype ([durability gate](../chat-server/durability-gate.js)). Sessions are selected only by a string that the map itself holds, with a numeric expiry, and request-supplied names, codes and IDs are looked up the same way ([server](../chat-server/server.js)). Array, object or missing values that used to cause a server error are refused with `400`.
+- **After updating:** the restart ends all sessions. Because earlier use would not necessarily leave a trace, an operator should review invitations, account restores, SFTP decisions, storage settings and archive downloads.
+- **Regression test:** [prototype-keys.test.js](../chat-server/prototype-keys.test.js).
+
 ### Instant upload
 
 - A hash or file ID gives no access. Skipping an upload needs SHA-256 over a random nonce and the whole file; the nonce is bound to one user's upload, works once and expires after two minutes. The result is a new record owned by the caller, so [attachment access](../chat-server/message-access.js) to other records is unchanged.
