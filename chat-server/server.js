@@ -201,9 +201,18 @@ const sftpAuthFailures = new Map();
 const sftpHealth = { at: 0, serviceUp: false, error: null, usage: {}, revoked: new Set(), managed: new Set() };
 const storage = new Storage(DATA_DIR);
 storage.load(DB);
+// SFTP activity has its own small database, so a successful SFTP request never
+// clones or rewrites the chat database. Merged back here and after any rollback.
+const sftpActivity = sftp.openActivity(DATA_DIR, !!sftpConfig);
+sftpActivity?.apply(DB.users);
+// Lets the SFTP supervisor tell this website's data apart from another or empty directory.
+const installationId = storage.installationId();
 require('./reconciliation').quarantineOrphans(storage, DB);
 profile.sweepAvatars(AVATAR_DIR, DB.users);
 const gate = new DurabilityGate(storage, DB);
+gate.afterRollback = () => sftpActivity?.apply(DB.users);
+// Read before the storage gate so a slow upload does not hold the writer lock.
+app.post('/api/upload/chunk', receiveChunk);
 app.use('/api', gate.middleware());
 // Apply retained history cutoff before any restored/restarted history can be served.
 DB.messages = DB.messages.filter(message => message.timestamp >= calendarCutoff(Date.now(), storage.settings().messageRetentionMonths));
@@ -226,7 +235,7 @@ async function shutdown() {
     if (stopping) return; stopping = true;
     server.close();
     await gate.drain();
-    storage.close(); process.exit(0);
+    sftpActivity?.close(); storage.close(); process.exit(0);
 }
 process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);
@@ -475,11 +484,17 @@ async function runArchiveJobs(now = Date.now(), force = false) {
     finally { archiveRunPromise = null; }
 }
 
+// Account deletions commit before the slow archive step, which runs in its own
+// transaction: nothing outside the gate may act on a deletion that could roll back.
 async function runLifecycle(now = Date.now()) {
-    cleanupInvites(now);
-    purgeInactiveUsers(now);
-    expireCompletedFiles(now);
-    try { await runArchiveJobs(now); } catch { console.error('[ARCHIVE] Scheduled archive failed; will retry'); }
+    await gate.run(() => {
+        cleanupInvites(now);
+        purgeInactiveUsers(now);
+        expireCompletedFiles(now);
+    });
+    await gate.run(async () => {
+        try { await runArchiveJobs(now); } catch { console.error('[ARCHIVE] Scheduled archive failed; will retry'); }
+    });
 }
 
 function createInvite(createdBy) {
@@ -537,12 +552,13 @@ cleanupStaleUploads();
 const background = work => { if (gate.busy) return; return gate.run(work).catch(() => console.error('[STORAGE] Background operation failed; retained for retry')); };
 const uploadCleanupTimer = setInterval(() => background(cleanupStaleUploads), UPLOAD_CLEANUP_INTERVAL_MS);
 uploadCleanupTimer.unref?.();
-background(() => runLifecycle());
+const lifecycle = () => runLifecycle().catch(() => console.error('[ACCOUNT] Lifecycle unavailable; will retry'));
+lifecycle();
 let lifecyclePending = false;
 const lifecycleTimer = setInterval(() => {
     if (lifecyclePending) return;
     lifecyclePending = true;
-    gate.run(() => runLifecycle()).catch(() => console.error('[ACCOUNT] Lifecycle unavailable; will retry')).finally(() => { lifecyclePending = false; });
+    lifecycle().finally(() => { lifecyclePending = false; });
 }, LIFECYCLE_INTERVAL_MS);
 lifecycleTimer.unref?.();
 
@@ -551,64 +567,87 @@ const maintenanceTimer = setInterval(() => gate.exclusive(() => maintenance.runD
 maintenanceTimer.unref?.();
 
 // SFTP control is loopback-only with a dedicated secret, never a website bearer token.
-// Run under the same durable writer gate but use a separate route to avoid user-auth refresh.
+// It does not take the website writer gate: each handler runs synchronously against
+// the in-memory accounts, and only activity is written, to its own database. The
+// gate is used just when an account itself must change (expiry, a new space).
+const spaceOf = user => user.sftpSpaceId ? sftp.space(user) : null;
+let sftpInventory = [];
+async function sftpTick({connections = [], usage = {}, revoked = [], managed = [], serviceUp = false, error = null}) {
+    if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
+    const gone = new Set(revoked);
+    // REST connection snapshots are usage/health only, never activity authority.
+    const stale = now => Object.values(DB.users).some(user => !user.deletedAt &&
+        (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || !user.sftpSpaceId || gone.has(spaceOf(user))));
+    // An idle tick writes nothing. A busy website is never waited for.
+    if (!gate.busy && stale(Date.now())) await gate.run(() => {
+        const now = Date.now();
+        for (const user of Object.values(DB.users)) {
+            if (user.deletedAt || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)) continue;
+            if (!user.sftpSpaceId || gone.has(spaceOf(user))) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
+        }
+        purgeInactiveUsers(now);
+    });
+    const now = Date.now();
+    let users = Object.values(DB.users).filter(user => user.sftpSpaceId && !sftp.expired(user,ACCOUNT_INACTIVITY_MS,now))
+        .map(user => ({userId:user.userId,space:spaceOf(user),username:sftp.loginName(user),expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA}));
+    // A removal is irreversible, so none is reported while a change is uncommitted or still due.
+    if (gate.busy || stale(now)) {
+        const listed = new Set(users.map(user => user.userId));
+        users = users.concat(sftpInventory.filter(user => !listed.has(user.userId)));
+    }
+    sftpInventory = users;
+    sftpHealth.revoked = gone;
+    Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed)});
+    return {installation:installationId,users};
+}
+const sftpHealthy = now => sftpHealth.serviceUp && now - sftpHealth.at <= 2500 && !sftpHealth.error;
+function sftpControl(action, body) {
+    const now = Date.now();
+    if (action === 'begin' || action === 'finish') {
+        const {username, space, token, success, version = 0} = body;
+        const user = DB.users[username];
+        if (!user || user.deletedAt || version !== (user.authVersion || 0) || spaceOf(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
+        if (action === 'finish') {
+            if (typeof token !== 'string' || typeof success !== 'boolean' || !sftp.finish(user,token,success,now)) return null;
+            // Durable before the gateway may answer the client.
+            if (success) sftpActivity.record(user);
+            return {accepted:true};
+        }
+        if (!sftpHealthy(now)) return null;
+        const admission = sftp.begin(user,ACCOUNT_INACTIVITY_MS,now);
+        return admission ? {token:admission} : null;
+    }
+    if (!['auth','gateway-auth'].includes(action) || !sftpHealthy(now)) return null;
+    const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = body;
+    // SFTPGo calls back ('auth') with the internal name, which may be a 35-character userId.
+    const nameLimit = action === 'auth' ? 64 : 32;
+    if (typeof username !== 'string' || username.length > nameLimit || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
+    // The gateway authenticates by login name; SFTPGo calls back with the stable one.
+    const user = action === 'auth'
+        ? Object.values(DB.users).find(item => !item.deletedAt && sftp.loginName(item) === username) : DB.users[username];
+    if (!user || !user.sftpSpaceId || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(spaceOf(user)) || !sftpHealth.managed.has(spaceOf(user))) return null;
+    if (action === 'auth') {
+        if (!sftp.redeem(user,password,now)) return null;
+        user.lastActivityAt=now;
+        sftpActivity.record(user);
+        return sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS);
+    }
+    const key = `${String(ip || '').slice(0,64)}:${username}`;
+    let bucket = sftpAuthFailures.get(key);
+    if (bucket && bucket.until > now && bucket.count >= 10) return null;
+    if (!bucket || bucket.until <= now) bucket = {count:0,until:now+15*60_000};
+    bucket.count += 1; sftpAuthFailures.set(key,bucket);
+    for (const [name,item] of sftpAuthFailures) if (item.until <= now) sftpAuthFailures.delete(name);
+    if (sftpAuthFailures.size > 4096) return null;
+    if (!passwordMatches(user.passwordHash,password)) return null;
+    sftpAuthFailures.delete(key);
+    return {...sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS),upstreamPassword:sftp.ticket(user,now),authVersion:user.authVersion || 0};
+}
 app.post('/internal/sftp/:action', async (req,res) => {
     if (!sftpConfig || !sftp.authorized(req,sftpConfig.secret)) return res.status(403).json({error:'Forbidden'});
     try {
-        const result = await gate.run(() => {
-            const now = Date.now();
-            if (req.params.action === 'begin' || req.params.action === 'finish') {
-                const {username, space, token, success, version = 0} = req.body || {};
-                const user = DB.users[username];
-                if (!user || user.deletedAt || version !== (user.authVersion || 0) || sftp.space(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
-                if (req.params.action === 'finish') {
-                    if (typeof token !== 'string' || typeof success !== 'boolean') return null;
-                    return sftp.finish(user,token,success,now) ? {accepted:true} : null;
-                }
-                if (!sftpHealth.serviceUp || now-sftpHealth.at>2500 || sftpHealth.error) return null;
-                const admission = sftp.begin(user,ACCOUNT_INACTIVITY_MS,now);
-                return admission ? {token:admission} : null;
-            }
-            if (req.params.action === 'tick') {
-                const {connections = [], usage = {}, revoked = [], managed = [], serviceUp = false, error = null} = req.body || {};
-                if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
-                sftpHealth.revoked = new Set(revoked);
-                for (const user of Object.values(DB.users)) {
-                    // REST connection snapshots are usage/health only, never activity authority.
-                    if (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)) continue;
-                    if (sftpHealth.revoked.has(sftp.space(user))) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
-                }
-                purgeInactiveUsers(now);
-                // Lease publication only after this transaction commits.
-                gate.defer(() => { Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed)}); });
-                return {users:Object.values(DB.users).filter(user => !sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)).map(user => ({userId:user.userId,space:sftp.space(user),username:sftp.loginName(user),expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA}))};
-            }
-            if (!['auth','gateway-auth'].includes(req.params.action)) return null;
-            if (!sftpHealth.serviceUp || now - sftpHealth.at > 2500 || sftpHealth.error) return null;
-            const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = req.body || {};
-            // SFTPGo calls back ('auth') with the internal name, which may be a 35-character userId.
-            const nameLimit = req.params.action === 'auth' ? 64 : 32;
-            if (typeof username !== 'string' || username.length > nameLimit || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
-            // The gateway authenticates by login name; SFTPGo calls back with the stable one.
-            const user = req.params.action === 'auth'
-                ? Object.values(DB.users).find(item => !item.deletedAt && sftp.loginName(item) === username) : DB.users[username];
-            if (!user || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(sftp.space(user)) || !sftpHealth.managed.has(sftp.space(user))) return null;
-            if (req.params.action === 'auth') {
-                if (!sftp.redeem(user,password,now)) return null;
-                user.lastActivityAt=now;
-                return sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS);
-            }
-            const key = `${String(ip || '').slice(0,64)}:${username}`;
-            let bucket = sftpAuthFailures.get(key);
-            if (bucket && bucket.until > now && bucket.count >= 10) return null;
-            if (!bucket || bucket.until <= now) bucket = {count:0,until:now+15*60_000};
-            bucket.count += 1; sftpAuthFailures.set(key,bucket);
-            for (const [name,item] of sftpAuthFailures) if (item.until <= now) sftpAuthFailures.delete(name);
-            if (sftpAuthFailures.size > 4096) return null;
-            if (!passwordMatches(user.passwordHash,password)) return null;
-            sftpAuthFailures.delete(key);
-            return {...sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS),upstreamPassword:sftp.ticket(user,now),authVersion:user.authVersion || 0};
-        });
+        if (gate.failed || gate.closing) throw new Error('Storage unavailable');
+        const result = req.params.action === 'tick' ? await sftpTick(req.body || {}) : sftpControl(req.params.action, req.body || {});
         if (!result) return res.status(403).json({error:'SFTP authentication unavailable or denied'});
         res.set('Cache-Control','no-store').json(result);
     } catch { res.status(503).json({error:'SFTP control unavailable'}); }
@@ -1286,60 +1325,81 @@ app.post('/api/upload/init', (req, res) => {
 });
 
 // 2. Chunk Upload
-app.post('/api/upload/chunk', (req, res) => {
-    const { uploadId, chunkIndex } = req.query;
-    const uploadSession = DB.uploads[uploadId];
-
-    if (!uploadSession) return res.status(404).json({ error: "Upload session not found" });
-    if (uploadSession.userId !== req.userId) return res.status(403).json({ error: 'Upload access denied' });
-    if (uploadSession.completing) return res.status(409).json({ error: 'Upload is completing' });
-    if (!/^\d{1,5}$/.test(String(chunkIndex)) || Number(chunkIndex) >= uploadSession.totalChunks) return res.status(400).json({ error: 'Invalid chunk index' });
+// The body is received to a .part file before the storage gate is taken; the
+// route below, under the gate, only records it.
+function chunkTarget(uploadId, chunkIndex, userId) {
+    const session = DB.uploads[uploadId];
+    if (!session) return { status: 404, error: 'Upload session not found' };
+    if (session.userId !== userId) return { status: 403, error: 'Upload access denied' };
+    if (session.completing) return { status: 409, error: 'Upload is completing' };
+    if (!/^\d{1,5}$/.test(String(chunkIndex)) || Number(chunkIndex) >= session.totalChunks) return { status: 400, error: 'Invalid chunk index' };
     const index = Number(chunkIndex);
-    const expectedBytes = index === uploadSession.totalChunks - 1
-        ? uploadSession.totalSize - index * 1024 * 1024
-        : 1024 * 1024;
-    const contentLength = req.get('content-length');
-    if (contentLength && Number(contentLength) !== expectedBytes) {
-        req.resume();
-        return res.status(400).json({ error: 'Chunk size does not match expected size' });
-    }
-    if (uploadSession.chunksReceived.includes(index) || uploadSession.chunksWriting.has(index)) {
-        return res.status(409).json({ error: 'Chunk already received' });
-    }
+    const expectedBytes = index === session.totalChunks - 1 ? session.totalSize - index * 1024 * 1024 : 1024 * 1024;
+    return { session, index, expectedBytes };
+}
 
-    const chunkPath = path.join(uploadSession.tempDir, `chunk_${index}`);
-    const writeStream = fs.createWriteStream(chunkPath);
-    let chunkBytes = 0;
-    uploadSession.chunksWriting.add(index);
+function receiveChunk(req, res, next) {
+    // Read-only checks. Anything that fails is left for requireAuth and the route
+    // to answer under the gate; the body is then never stored.
+    const login = DB.sessions[bearer(req)];
+    const user = login && login.expiresAt > Date.now() && findUserById(login.userId);
+    if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) return next();
+    const { uploadId, chunkIndex } = req.query;
+    const { session, index, expectedBytes } = chunkTarget(uploadId, chunkIndex, login.userId);
+    const contentLength = req.get('content-length');
+    if (!session || (contentLength && Number(contentLength) !== expectedBytes) ||
+        session.chunksReceived.includes(index) || session.chunksWriting.has(index)) return next();
+
+    const partPath = path.join(session.tempDir, `chunk_${index}.part`);
+    let chunkBytes = 0, released = false;
+    session.chunksWriting.add(index);
+    const release = () => {
+        if (released) return; released = true;
+        session.chunksWriting.delete(index);
+        DB.uploads[uploadId]?.chunksWriting.delete(index);
+        try { fs.rmSync(partPath, { force: true }); } catch {}
+    };
     const limiter = new Transform({ transform(chunk, encoding, callback) {
         chunkBytes += chunk.length;
         if (chunkBytes > 1024 * 1024 || chunkBytes > expectedBytes) return callback(new Error('Chunk exceeds expected size'));
-        uploadSession.lastActivityAt = Date.now();
+        session.lastActivityAt = Date.now();
         callback(null, chunk);
     },
     flush(callback) {
         callback(chunkBytes === expectedBytes ? undefined : new Error('Chunk size does not match expected size'));
     }});
-    const releaseWriter = gate.hold();
-    pipeline(req, limiter, writeStream, (err) => {
-      try {
-        uploadSession.chunksWriting.delete(index);
-        // Cleanup must never make an in-flight request appear successful after
-        // its upload session has disappeared (for example after shutdown logic).
-        if (DB.uploads[uploadId] !== uploadSession) {
-            if (!res.destroyed) res.status(404).json({ error: 'Upload session not found' });
-            return;
-        }
+    pipeline(req, limiter, fs.createWriteStream(partPath), (err) => {
         if (err) {
-            try { fs.rmSync(chunkPath, { force: true }); } catch {}
+            release();
             if (!res.destroyed) res.status(400).json({ error: 'Invalid chunk body' });
             return;
         }
-        uploadSession.chunksReceived.push(index);
-        uploadSession.lastActivityAt = Date.now();
-        res.json({ success: true });
-      } finally { releaseWriter(); }
+        req.chunk = { partPath, release };
+        res.once('close', release);
+        if (res.destroyed) return release();
+        next();
     });
+}
+
+app.post('/api/upload/chunk', (req, res) => {
+    const { uploadId, chunkIndex } = req.query;
+    const { session: uploadSession, index, expectedBytes, status, error } = chunkTarget(uploadId, chunkIndex, req.userId);
+    if (!uploadSession) { req.resume(); return res.status(status).json({ error }); }
+    const contentLength = req.get('content-length');
+    if (contentLength && Number(contentLength) !== expectedBytes) {
+        req.resume();
+        return res.status(400).json({ error: 'Chunk size does not match expected size' });
+    }
+    if (uploadSession.chunksReceived.includes(index) || (!req.chunk && uploadSession.chunksWriting.has(index))) {
+        req.resume();
+        return res.status(409).json({ error: 'Chunk already received' });
+    }
+    if (!req.chunk) { req.resume(); return res.status(409).json({ error: 'Chunk was not accepted; retry it' }); }
+    fs.renameSync(req.chunk.partPath, path.join(uploadSession.tempDir, `chunk_${index}`));
+    req.chunk.release();
+    uploadSession.chunksReceived.push(index);
+    uploadSession.lastActivityAt = Date.now();
+    res.json({ success: true });
 });
 
 // 3. Complete Upload

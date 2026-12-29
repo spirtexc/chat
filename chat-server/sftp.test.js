@@ -135,8 +135,8 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
             } finally {if(paused)supervisor.kill('SIGCONT');}
             const row=(await call('/api/admin/users',null,admin)).data.users.find(row=>row.username===username);
             assert(row && row.expiresAt>previous,'successful stat must durably move the shared deadline');
-            const db=new (require('better-sqlite3'))(path.join(data,'identity.sqlite'),{readonly:true});
-            try {assert.equal(JSON.parse(db.prepare("SELECT json FROM records WHERE collection='users' AND id=?").get(username).json).lastActivityAt,row.lastActivityAt);} finally {db.close();}
+            const db=new (require('better-sqlite3'))(path.join(data,'sftp-activity.sqlite'),{readonly:true});
+            try {assert.equal(db.prepare('SELECT at FROM activity WHERE userId=?').get(user.userId).at,row.lastActivityAt);} finally {db.close();}
             const homes=fs.readdirSync(path.join(root,'homes')).filter(name=>name.startsWith(user.userId+'_'));
             assert.equal(homes.length,1);assert.equal(fs.readFileSync(path.join(root,'homes',homes[0],'keep-private'),'utf8'),'acknowledged bytes');
             assert(!(await call('/api/admin/accounts',null,admin)).data.archived.some(row=>row.userId===user.userId));
@@ -150,8 +150,7 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
             process.kill(childPid,'SIGSTOP');
             await eventually(async()=>{const row=(await call('/api/admin/users',null,admin)).data;assert.equal(row.sftp.available,false);assert(row.sftp.error);},5000);
             await assert.rejects(op(bobPinned.ftp,'stat','bob-private'));
-            await stop(supervisor);supervisor=run('../scripts/sftp-supervisor.js',__dirname);
-            await eventually(async()=>assert((await call('/api/admin/users',null,admin)).data.sftp.available));
+            await eventually(async()=>assert((await call('/api/admin/users',null,admin)).data.sftp.available),15000);
         }
         const bobAfterControl=await eventually(()=>connect('bob'));
         assert.equal((await op(bobAfterControl.ftp,'stat','bob-private')).size,10);
@@ -189,4 +188,33 @@ test('website ZIP backup/restore excludes actual personal bytes and preserves ac
     for(const entry of zip.getEntries())assert(!entry.getData().includes(Buffer.from('PRIVATE-SFTP-CONTENT-NEVER-ARCHIVE')));
     const restored=path.join(root,'restored');restore(archive,restored);
     const reopened=new Storage(restored),copy={sessions:{},adminSessions:{},uploads:{}};try{reopened.load(copy);assert.equal(copy.users.alice.sftpQuotaBytes,555);assert.equal(copy.users.alice.neverExpires,true);assert.notEqual(copy.users.alice.sftpSpaceId,state.users.alice.sftpSpaceId);assert.match(copy.users.alice.sftpSpaceId,/^[a-f0-9]{32}$/);assert(!fs.existsSync(path.join(restored,'homes')));}finally{reopened.close();}
+});
+test('registry refuses another installation and holds mass revocation until confirmed',()=>{
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'sftp-hold-'));
+    try{
+        const registry=new Registry(root);
+        const users=[1,2,3,4].map(n=>({space:id(n),userId:`user_${n}`,username:`u${n}`,expiresAt:null}));
+        registry.verify('site-a',users);registry.observe(users);
+        for(const user of users)fs.mkdirSync(registry.home(user.space));
+        assert.throws(()=>registry.verify('site-b',[]),/different installation/);
+        assert.throws(()=>new Registry(root).verify(undefined,users),/did not identify/);
+        fs.rmSync(registry.identity);
+        assert.throws(()=>new Registry(root).verify('site-b',[]),/shares no account/);
+        // One account going away is ordinary deletion.
+        registry.observe(users.slice(1));assert.deepEqual(registry.due(Date.now(),false),[id(1)]);registry.purge(id(1));
+        // All the rest at once is held: access revoked, bytes kept, nothing reported.
+        registry.observe([]);
+        assert.deepEqual(registry.held(),[id(2),id(3),id(4)]);
+        assert.deepEqual(registry.due(Date.now(),false),[id(1)]);assert.deepEqual(registry.revoked(),[id(1)]);
+        assert.throws(()=>registry.observe([])||registry.purge('../x'));
+        // The right data restores a held space; a confirmed deletion stays deleted.
+        registry.observe([users[0],users[1]]);
+        assert(!registry.entries[id(2)].revoked);assert(registry.entries[id(1)].revoked);
+        const code=registry.batch();
+        fs.writeFileSync(path.join(root,'confirm-purge'),'wrong');registry.confirm();assert.equal(registry.held().length,2);
+        fs.writeFileSync(path.join(root,'confirm-purge'),`${code}\n`);
+        const reopened=new Registry(root);reopened.confirm();
+        assert.deepEqual(reopened.held(),[]);assert.deepEqual(reopened.due(Date.now(),false),[id(1),id(3),id(4)]);
+        assert(!fs.existsSync(path.join(root,'confirm-purge')));
+    }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

@@ -31,6 +31,30 @@ function finish(user, token, success, now = Date.now()) {
     if (success) user.lastActivityAt = Math.max(user.lastActivityAt || 0, now);
     return true;
 }
+// Last SFTP activity per account, in its own database: committing one row does not
+// touch the chat database or its writer transaction. The chat database picks the
+// value up from memory with its next full commit.
+function openActivity(dataDir, enabled) {
+    const file = path.join(path.resolve(dataDir), 'sftp-activity.sqlite');
+    if (!enabled && !fs.existsSync(file)) return null;
+    assertNoSymlinks(file);
+    const db = new (require('better-sqlite3'))(file);
+    db.pragma('journal_mode = WAL'); db.pragma('synchronous = FULL');
+    db.exec('CREATE TABLE IF NOT EXISTS activity (userId TEXT PRIMARY KEY, at INTEGER NOT NULL)');
+    fs.chmodSync(file, 0o600);
+    const upsert = db.prepare('INSERT INTO activity VALUES(?,?) ON CONFLICT(userId) DO UPDATE SET at=max(at,excluded.at)');
+    const read = db.prepare('SELECT at FROM activity WHERE userId=?');
+    return {
+        record(user) { upsert.run(user.userId, user.lastActivityAt); },
+        apply(users) {
+            for (const user of Object.values(users)) {
+                const at = read.get(user.userId)?.at;
+                if (at > (user.lastActivityAt || 0)) user.lastActivityAt = at;
+            }
+        },
+        close() { db.close(); },
+    };
+}
 // Loopback upstream is not a bypass: SFTPGo accepts one-use gateway tickets only.
 const tickets = new Map();
 function ticket(user, now = Date.now()) {
@@ -72,4 +96,4 @@ function descriptor(user, root, inactivity) {
         permissions:{'/':['list','download','upload','overwrite','delete','rename','create_dirs']},
         filters:{denied_login_methods:['publickey','keyboard-interactive','publickey+password','publickey+keyboard-interactive'], denied_protocols:['FTP','DAV','HTTP'], user_type:''}, filesystem:{provider:0}};
 }
-module.exports = {loginName, begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};
+module.exports = {openActivity, loginName, begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};

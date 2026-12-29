@@ -39,7 +39,7 @@ class DurabilityGate {
         if (!ctx?.active) return;
         try { if (this.storage.db.inTransaction) this.storage.db.exec('ROLLBACK'); }
         catch (error) { this.failed = true; throw error; }
-        finally { for (const key of Object.keys(this.state)) this.state[key] = ctx.before[key]; this.storage.baseline = ctx.baseline; ctx.active = false; }
+        finally { for (const key of Object.keys(this.state)) this.state[key] = ctx.before[key]; this.storage.baseline = ctx.baseline; ctx.active = false; this.afterRollback?.(); }
     }
     hold() {
         const ctx = this.context.getStore();

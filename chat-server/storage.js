@@ -126,6 +126,11 @@ class Storage {
             for (const schema of ['main','chat']) this.db.prepare(`UPDATE ${schema}.meta SET value=CAST(value AS INTEGER)+1 WHERE key='generation'`).run();
         })(); this.baseline = rows;
     }
+    // Kept by backup and restore, so it follows the data rather than the directory.
+    installationId() {
+        this.db.prepare("INSERT OR IGNORE INTO main.meta VALUES('installationId',?)").run(crypto.randomUUID());
+        return this.db.prepare("SELECT value FROM main.meta WHERE key='installationId'").get().value;
+    }
     administrator(provision) {
         let existing = this.db.prepare("SELECT value FROM main.meta WHERE key='administrator'").get();
         if (!existing && provision) { this.db.prepare("INSERT INTO main.meta VALUES('administrator',?)").run(JSON.stringify(provision)); existing = { value: JSON.stringify(provision) }; }

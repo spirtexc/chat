@@ -3,6 +3,7 @@
 // SSH transport and raw SFTP packet gateway. SFTPGo remains the filesystem/quota engine.
 // Only acknowledged successful protocol operations refresh activity. No REST polling.
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const {Server, Client} = require('../chat-server/node_modules/ssh2');
 const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -11,24 +12,53 @@ const call = async (action, body) => {
         method:'POST', headers:{Authorization:`Bearer ${config.secret}`,'Content-Type':'application/json'},
         body:JSON.stringify(body), signal:AbortSignal.timeout(1200)
     });
-    if (!response.ok) throw new Error('SFTP authority unavailable or denied');
+    if (!response.ok) throw Object.assign(new Error('SFTP authority unavailable or denied'),{status:response.status});
     return response.json();
 };
 // Per-connection request queue high-water marks. Reaching either stops reading the
 // channel (SSH window backpressure); it is not an error.
 const QUEUE_BYTES = 1048576, QUEUE_PACKETS = 64;
-const sockets = new Set();
+// Admission limits. `limits` in the config overrides them (tests).
+const limits = {connections:128, perAddress:16, perUser:4, authTimeoutMs:10_000, idleTimeoutMs:15*60_000,
+    authFailures:10, authWindowMs:5*60_000, authPerAddress:4, authConcurrent:8, ...config.limits};
+const count = (map,key,step) => {const next=(map.get(key)||0)+step;if(next>0)map.set(key,next);else map.delete(key);return next;};
+const perAddress = new Map(), perUser = new Map(), authenticating = new Map(), failures = new Map();
+let authActive = 0;
+// Counts failures and attempts in flight, so a flood never reaches the backend.
+function admitAuth(ip) {
+    const now = Date.now();
+    for (const [name,item] of failures) if (item.until <= now) failures.delete(name);
+    if (authActive >= limits.authConcurrent || (authenticating.get(ip)||0) >= limits.authPerAddress ||
+        (failures.get(ip)?.count||0) >= limits.authFailures || (!failures.has(ip) && failures.size >= 4096)) return false;
+    authActive++; count(authenticating,ip,1); return true;
+}
+function authFailed(ip) {
+    const item = failures.get(ip) || {count:0,until:Date.now()+limits.authWindowMs};
+    item.count++; failures.set(ip,item);
+}
+const sockets = new Set(), timers = new WeakMap();
 const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Chat-SFTP-activity-gateway'}, (connection, info) => {
     connection.setNoDelay(true);
     sockets.add(connection);
-    let upstream, identity, authenticated = false, sessionOpened = false, closed = false;
-    const close = () => {if(closed)return;closed=true;upstream?.destroy();connection.end();};
+    const socket = connection._sock;
+    let upstream, identity, authenticated = false, authStarted = false, sessionOpened = false, closed = false, idle;
+    // A peer that ignores the disconnect must not keep its slot.
+    const close = () => {if(closed)return;closed=true;upstream?.destroy();connection.end();setTimeout(()=>socket.destroy(),1000).unref();};
+    const active = () => idle?.refresh();
     connection.on('error',close);
-    connection.on('close',()=>{sockets.delete(connection);upstream?.destroy();});
+    connection.on('close',()=>{sockets.delete(connection);upstream?.destroy();clearTimeout(idle);});
     connection.on('authentication', context => {
-        if (context.method !== 'password' || authenticated || upstream) return context.reject(['password']);
+        if (context.method !== 'password' || authenticated || authStarted) return context.reject(['password']);
+        if ((perUser.get(context.username)||0) >= limits.perUser || !admitAuth(info.ip)) {context.reject(['password']);return close();}
+        authStarted = true;
+        const username = context.username;
         void (async()=>{
-            const user = await call('gateway-auth',{username:context.username,password:context.password,protocol:'SSH',ip:info.ip});
+            let user;
+            try { user = await call('gateway-auth',{username,password:context.password,protocol:'SSH',ip:info.ip}); }
+            catch (error) { if(error.status===403)authFailed(info.ip); throw error; }
+            finally { authActive--; count(authenticating,info.ip,-1); }
+            if (closed || socket.destroyed || (perUser.get(username)||0) >= limits.perUser) throw new Error('Connection limit');
+            count(perUser,username,1);socket.once('close',()=>count(perUser,username,-1));
             identity={username:context.username,space:path.basename(user.home_dir),version:user.authVersion};
             upstream = new Client();
             upstream.on('error',close);upstream.on('close',()=>connection.end());
@@ -37,7 +67,9 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
                 upstream.connect({host:'127.0.0.1',port:config.upstreamPort,username:user.username||context.username,password:user.upstreamPassword,
                     readyTimeout:1500,hostVerifier:key=>key.equals(Buffer.from(config.upstreamKey,'base64'))});
             });
-            upstream.setNoDelay(true);authenticated=true;context.accept();
+            upstream.setNoDelay(true);authenticated=true;
+            clearTimeout(timers.get(socket));idle=setTimeout(close,limits.idleTimeoutMs);
+            context.accept();
         })().catch(()=>{context.reject(['password']);close();});
     });
     connection.on('session',(accept,reject)=>{
@@ -80,6 +112,7 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
                     remote.write(packet);
                 };
                 local.on('data',chunk=>{
+                    active();
                     try{
                         input=frame(Buffer.concat([input,chunk]),packet=>{
                             queued+=packet.length;queue.push(packet);
@@ -91,6 +124,7 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
                     }catch{close();}
                 });
                 remote.on('data',chunk=>{
+                    active();
                     try{
                         output=frame(Buffer.concat([output,chunk]),packet=>{
                             if(!inflight)throw new Error('Unexpected SFTP response');
@@ -115,7 +149,17 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
         });
     });
 });
-server.maxConnections=128;
-server.on('error',()=>process.exit(1));
-server.listen(config.port,config.bind);
-for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{for(const socket of sockets)socket.end();server.close(()=>process.exit());});
+// Own listener, so limits apply before the SSH handshake and to silent sockets.
+const listener = net.createServer(socket => {
+    const address = socket.remoteAddress;
+    let total = 0; for (const value of perAddress.values()) total += value;
+    if (!address || total >= limits.connections || (perAddress.get(address)||0) >= limits.perAddress) return socket.destroy();
+    count(perAddress,address,1);
+    timers.set(socket,setTimeout(()=>socket.destroy(),limits.authTimeoutMs));
+    socket.on('error',()=>{});
+    socket.once('close',()=>{clearTimeout(timers.get(socket));count(perAddress,address,-1);});
+    server.injectSocket(socket);
+});
+listener.on('error',()=>process.exit(1));
+listener.listen(config.port,config.bind);
+for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{for(const socket of sockets)socket.end();listener.close(()=>process.exit());});

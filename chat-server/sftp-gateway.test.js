@@ -19,11 +19,11 @@ const listen = server => new Promise(resolve => server.listen(0,'127.0.0.1',()=>
 const freePort = async () => {const probe=net.createServer();const port=await listen(probe);await new Promise(resolve=>probe.close(resolve));return port;};
 const each = (count, work) => Promise.all(Array.from({length:count},(_,index)=>new Promise((resolve,reject)=>work(index,error=>error?reject(error):resolve()))));
 
-async function harness(t) {
+async function harness(t, {limits} = {}) {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sftp-gateway-'));
     const key=utils.generateKeyPairSync('ed25519').private;
     const hostKey=path.join(dir,'host');fs.writeFileSync(hostKey,key,{mode:0o600});
-    const state={events:[],files:new Map(),beginDelay:0,denyAfter:Infinity,begins:0};
+    const state={events:[],files:new Map(),beginDelay:0,denyAfter:Infinity,begins:0,auths:0};
     const user={userId:'user_100_0000000000000001',username:'alice',registerDate:Date.now(),lastActivityAt:Date.now()};
 
     const backend=http.createServer((req,res)=>{
@@ -31,7 +31,7 @@ async function harness(t) {
         req.on('end',async()=>{
             const action=req.url.split('/').at(-1), body=JSON.parse(raw);
             let result=null;
-            if(action==='gateway-auth') result={home_dir:`/homes/${sftp.space(user)}`,upstreamPassword:'ticket'};
+            if(action==='gateway-auth' && (state.auths++,body.username==='alice')) result={home_dir:`/homes/${sftp.space(user)}`,upstreamPassword:'ticket'};
             if(action==='begin') {
                 if(state.beginDelay){const wait=state.beginDelay;state.beginDelay=0;await sleep(wait);}
                 const token=++state.begins<=state.denyAfter ? sftp.begin(user,60_000) : null;
@@ -65,7 +65,7 @@ async function harness(t) {
 
     const backendPort=await listen(backend), upstreamPort=await listen(upstream), port=await freePort();
     const config=path.join(dir,'gateway.json');
-    fs.writeFileSync(config,JSON.stringify({backend:`http://127.0.0.1:${backendPort}`,secret:'a'.repeat(64),bind:'127.0.0.1',port,upstreamPort,hostKey,upstreamKey:utils.parseKey(key).getPublicSSH().toString('base64')}));
+    fs.writeFileSync(config,JSON.stringify({backend:`http://127.0.0.1:${backendPort}`,secret:'a'.repeat(64),bind:'127.0.0.1',port,upstreamPort,hostKey,limits,upstreamKey:utils.parseKey(key).getPublicSSH().toString('base64')}));
     const gateway=spawn(process.execPath,[path.join(__dirname,'../scripts/sftp-gateway.js'),config],{stdio:['ignore','inherit','inherit']});
     const client=new Client();
     t.after(async()=>{
@@ -83,7 +83,14 @@ async function harness(t) {
     await new Promise((resolve,reject)=>{client.once('ready',()=>{client.setNoDelay(true);resolve();});client.once('error',reject);client.connect({host:'127.0.0.1',port,username:'alice',password:'pass',readyTimeout:5000,hostVerifier:()=>true});});
     const ftp=await new Promise((resolve,reject)=>client.sftp((error,value)=>error?reject(error):resolve(value)));
     const call=(method,...args)=>new Promise((resolve,reject)=>ftp[method](...args,(error,value)=>error?reject(error):resolve(value)));
-    return {state,client,ftp,call,dir,port};
+    // Settles 'ready' or 'refused' for a further connection from the given address.
+    const extras=[];t.after(()=>extras.forEach(extra=>extra.destroy()));
+    const attempt=(username,localAddress)=>new Promise(resolve=>{const extra=new Client();extras.push(extra);
+        extra.on('error',()=>resolve('refused'));extra.on('close',()=>resolve('refused'));extra.on('ready',()=>resolve('ready'));
+        extra.connect({host:'127.0.0.1',port,username,password:'pass',localAddress,readyTimeout:5000,hostVerifier:()=>true});});
+    const silent=localAddress=>new Promise(resolve=>{const socket=net.connect({port,host:'127.0.0.1',localAddress});extras.push(socket);
+        const opened=Date.now();socket.on('data',()=>{});socket.on('error',()=>{});socket.on('close',()=>resolve(Date.now()-opened));});
+    return {state,client,ftp,call,dir,port,attempt,silent};
 }
 
 // Every upstream request sits alone inside its own begin/finish admission, in order.
@@ -162,4 +169,35 @@ test('denied admission mid-upload closes the connection and forwards nothing fur
     await assert.rejects(each(200,(i,done)=>ftp.write(handle,Buffer.alloc(CHUNK),0,CHUNK,i*CHUNK,done)));
     await sleep(200);
     assert.equal(state.events.filter(event=>event==='write').length,9);
+});
+
+const linux = process.platform === 'linux'; // needs more than one loopback address
+test('unauthenticated floods are stopped at the gateway before the backend',{timeout:60000,skip:!linux},async t=>{
+    const {state,ftp,attempt}=await harness(t,{limits:{authFailures:5,perUser:8}});
+    const results=[];
+    for(let round=0;round<6;round++)results.push(...await Promise.all(Array.from({length:6},(_,i)=>attempt(`nobody${round}_${i}`))));
+    assert(results.every(result=>result==='refused'));
+    assert(state.auths<=1+5+3,`backend saw ${state.auths} attempts`);
+    assert.equal(await attempt('alice'),'refused');   // the flooding address is cooling down
+    assert.equal(await attempt('alice','127.0.0.2'),'ready');
+    await new Promise((resolve,reject)=>ftp.stat('still-works',error=>error?reject(error):resolve()));
+});
+
+test('silent sockets time out and cannot take every slot',{timeout:60000,skip:!linux},async t=>{
+    const {attempt,silent}=await harness(t,{limits:{authTimeoutMs:1500,perAddress:4,connections:8}});
+    const held=[silent('127.0.0.3'),silent('127.0.0.3'),silent('127.0.0.3'),silent('127.0.0.3')];
+    await sleep(200);
+    assert(await silent('127.0.0.3')<1000,'per-address cap');
+    assert.equal(await attempt('alice','127.0.0.2'),'ready');
+    for(const elapsed of await Promise.all(held))assert(elapsed>=1000 && elapsed<5000,`closed after ${elapsed} ms`);
+    assert.equal(await attempt('alice','127.0.0.3'),'ready');
+});
+
+test('one account cannot exceed its session cap, and idle sessions are closed',{timeout:60000},async t=>{
+    const {client,attempt}=await harness(t,{limits:{perUser:2,idleTimeoutMs:1500}});
+    const closed=new Promise(resolve=>client.once('close',resolve));
+    assert.equal(await attempt('alice'),'ready');
+    assert.equal(await attempt('alice'),'refused');
+    const started=Date.now();await closed;
+    assert(Date.now()-started<5000);
 });
