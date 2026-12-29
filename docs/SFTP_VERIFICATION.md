@@ -52,6 +52,34 @@ Against the previous sources (`33cbf68`) with the new tests, all 5 hardening tes
 
 An SFTP `stat` through the gateway with 50,000 messages took a median of 52 ms.
 
+## One upload at a time (2026-12-29, `448af91`)
+
+Run on the Raspberry Pi (Node 24.21.0, real SFTPGo 2.7.6), from a temporary copy under `/tmp` with temporary data and the live checkout's `node_modules`, one test file at a time. The sources tested are those committed in `448af91`.
+
+| Files | Result |
+| --- | --- |
+| `sftp-quota.test.js` (new, real SFTPGo) | 6 passed (1 test with 5 subtests) |
+| `sftp-gateway.test.js` (fake backend and upstream) | 12 passed |
+| `sftp-hardening.test.js` (`fake-sftpgo.js`) | 6 passed |
+| `sftp.test.js` with real SFTPGo | 11 passed |
+| `sftp-access.test.js` | 6 passed |
+
+Other backend test files, the frontend tests and the build were not run.
+
+Measured through a throwaway stack with a 1,000,000-byte quota, before (`9cc4d7b`) and after:
+
+| Case | Before | After |
+| --- | --- | --- |
+| 12 files of 900,000 bytes, one connection | 12 stored, 10,800,000 bytes | 1 stored, 900,000 |
+| The same over four connections | 10,800,000 bytes | 900,000 |
+| `setstat`/`fsetstat` to 5,000,000 bytes | 5,000,000 on disk | refused |
+| Write at offset 50,000,000 | 50,000,000 logical | refused |
+| Rename of three files while open (600,000 bytes) | SFTPGo counted 0 | refused; counted 600,000 |
+| Delete of a file while open | SFTPGo counted less than stored, later below zero | refused |
+| Services killed mid-upload (200,000 bytes) | partial file not counted | recounted on restart |
+
+With SFTPGo itself, a single upload larger than the quota was refused and left no file, and usage was already updated when the next open followed a `CLOSE`. OpenSSH `sftp` 10.0 and `ssh2` uploads queued for 50 seconds both succeeded. FileZilla and WinSCP were not tested. No independent review of this change has been done, and SFTP is still not activated.
+
 ## Access on request (2026-12-29)
 
 Run on the Raspberry Pi (Node 24.21.0) at `d84c997`, in a temporary worktree with temporary data, each file on its own. This first run was **interrupted** when the Pi stopped responding.

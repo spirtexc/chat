@@ -6,6 +6,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 The entries down to the invitation card (`c9dbadd`) and above are running on the Pi since 2026-12-29 (not a release). "Needs ... rebuild/restart" notes on them are already done. SFTP itself is not activated.
 
+- SFTP writes one file at a time per user, so parallel uploads can no longer exceed the approved quota; further uploads wait their turn. Resizing files, renaming or deleting a file while it uploads and similar ways around the quota are refused. FileZilla and WinSCP may time out on waiting uploads (untested): use one transfer at a time. SFTP is still not activated. Commit: `448af91`.
+
 - SFTP is now opened only for accounts the administrator approves. Users request it from their profile panel and see the status and their total, used and remaining space; the administrator approves with a size, declines, resizes or turns it off (files are kept). Every existing account starts without access. Needs a UI rebuild and a backend (and, if SFTP runs, supervisor) restart; stop the supervisor before rolling back. Commits: `d84c997`, `8091c25`.
 
 - SFTP hardening from the independent review: slow uploads and restarts no longer stop it, it no longer copies the whole chat database per request, sign-in floods and idle connections are limited, and a wrong data directory can no longer delete personal files. SFTP is still not activated. Needs a backend restart. Commits: `ce3b2b1`, `950a81e`, `528ce32`, `3009a7d`.
