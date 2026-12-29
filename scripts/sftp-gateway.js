@@ -7,10 +7,12 @@ const net = require('node:net');
 const path = require('node:path');
 const {Server, Client} = require('../chat-server/node_modules/ssh2');
 const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+// Long enough to sit out a website request that keeps the backend's event loop busy;
+// the backend still rejects a finish for an expired admission.
 const call = async (action, body) => {
     const response = await fetch(`${config.backend}/internal/sftp/${action}`, {
         method:'POST', headers:{Authorization:`Bearer ${config.secret}`,'Content-Type':'application/json'},
-        body:JSON.stringify(body), signal:AbortSignal.timeout(1200)
+        body:JSON.stringify(body), signal:AbortSignal.timeout(5000)
     });
     if (!response.ok) throw Object.assign(new Error('SFTP authority unavailable or denied'),{status:response.status});
     return response.json();

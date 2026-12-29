@@ -617,7 +617,9 @@ function sftpControl(action, body) {
         const admission = sftp.begin(user,ACCOUNT_INACTIVITY_MS,now);
         return admission ? {token:admission} : null;
     }
-    if (!['auth','gateway-auth'].includes(action) || !sftpHealthy(now)) return null;
+    if (!['auth','gateway-auth'].includes(action)) return null;
+    // 503, not a refusal: the gateway must not count an outage against the client.
+    if (!sftpHealthy(now)) throw new Error('SFTP service unhealthy');
     const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = body;
     // SFTPGo calls back ('auth') with the internal name, which may be a 35-character userId.
     const nameLimit = action === 'auth' ? 64 : 32;

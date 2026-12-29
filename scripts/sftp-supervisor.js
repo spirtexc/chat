@@ -97,6 +97,10 @@ function configuration({backend,secret,bind,port,controlPort,root,admin,password
         data_provider:{driver:'sqlite',name:path.join(root,'service','sftpgo.db'),create_default_admin:true,track_quota:1,external_auth_hook:`${backend}/internal/sftp/auth`,external_auth_scope:0},
         http:{timeout:1,retry_max:0,headers:[{key:'Authorization',value:`Bearer ${secret}`,url:`${backend}/internal/sftp/auth`}]}};
 }
+// ssh2 1.17 now and then generates an ed25519 key it cannot read back.
+function hostPrivateKey() {
+    for (;;) { const value = utils.generateKeyPairSync('ed25519').private; if (!(utils.parseKey(value) instanceof Error)) return value; }
+}
 async function main() {
     if (process.platform !== 'linux' || process.getuid?.() === 0) throw new Error('SFTP supervisor requires Linux and an unprivileged OS identity');
     const root = process.env.SFTP_ROOT, secret = process.env.SFTP_SHARED_SECRET, executable = process.env.SFTPGO_BINARY;
@@ -119,7 +123,7 @@ async function main() {
     if (!fs.existsSync(passwordFile)) {fs.writeFileSync(passwordFile,password,{mode:0o600,flag:'wx'}); syncFile(passwordFile); syncFile(serviceRoot);}
     const options = {backend:backend.replace(/\/$/,''),secret,bind:process.env.SFTP_BIND || '127.0.0.1',port:Number(process.env.SFTP_PORT || 2022),controlPort:Number(process.env.SFTP_CONTROL_PORT || 18080),root,admin,password};
     const hostKey=path.join(serviceRoot,'gateway_host_ed25519');assertNoSymlinks(hostKey);
-    if(!fs.existsSync(hostKey)){fs.writeFileSync(hostKey,utils.generateKeyPairSync('ed25519').private,{mode:0o600,flag:'wx'});syncFile(hostKey);syncFile(serviceRoot);}
+    if(!fs.existsSync(hostKey)){fs.writeFileSync(hostKey,hostPrivateKey(),{mode:0o600,flag:'wx'});syncFile(hostKey);syncFile(serviceRoot);}
     const upstreamPort=await new Promise((resolve,reject)=>{const probe=net.createServer();probe.on('error',reject);probe.listen(0,'127.0.0.1',()=>{const port=probe.address().port;probe.close(()=>resolve(port));});});
     const config = configuration(options);
     config.sftpd.bindings=[{address:'127.0.0.1',port:upstreamPort}];config.sftpd.host_keys=[hostKey]; config.smtp={templates_path:path.join(path.dirname(executable),'templates')}; atomic(path.join(serviceRoot,'sftpgo.json'),config);
@@ -228,4 +232,4 @@ async function main() {
     }finally{await cleanup();}
 }
 if(require.main===module)main().catch(error=>{console.error('SFTP supervisor failed closed; inspect configuration/locks and personal-space ledger');if(process.env.SFTP_TEST_DEBUG==='1')console.error(error);process.exitCode=1;});
-module.exports={Registry,configuration,SPACE,InstallationMismatch};
+module.exports={hostPrivateKey,Registry,configuration,SPACE,InstallationMismatch};

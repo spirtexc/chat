@@ -21,7 +21,7 @@ const each = (count, work) => Promise.all(Array.from({length:count},(_,index)=>n
 
 async function harness(t, {limits} = {}) {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sftp-gateway-'));
-    const key=utils.generateKeyPairSync('ed25519').private;
+    const key=require('../scripts/sftp-supervisor').hostPrivateKey();
     const hostKey=path.join(dir,'host');fs.writeFileSync(hostKey,key,{mode:0o600});
     const state={events:[],files:new Map(),beginDelay:0,denyAfter:Infinity,begins:0,auths:0};
     const user={userId:'user_100_0000000000000001',username:'alice',registerDate:Date.now(),lastActivityAt:Date.now()};

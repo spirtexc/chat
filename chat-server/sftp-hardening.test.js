@@ -14,7 +14,7 @@ const {Client} = require('ssh2');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
 const freePort = () => new Promise(resolve => {const probe=net.createServer();probe.listen(0,'127.0.0.1',()=>{const {port}=probe.address();probe.close(()=>resolve(port));});});
-async function eventually(work,ms=20000) {const until=Date.now()+ms;for(;;){try{return await work();}catch(error){if(Date.now()>until)throw error;await sleep(150);}}}
+async function eventually(work,ms=20000,pause=150) {const until=Date.now()+ms;for(;;){try{return await work();}catch(error){if(Date.now()>until)throw error;await sleep(pause);}}}
 const skip = process.platform !== 'linux' || process.getuid?.() === 0 || !fs.existsSync('/usr/bin/python3');
 const PASSWORD = 'sftp-pass-123';
 
@@ -28,7 +28,7 @@ async function stack(t, {seed} = {}) {
         SFTP_ROOT:root,SFTP_SHARED_SECRET:'b'.repeat(64),SFTPGO_BINARY:binary,SFTP_BACKEND_URL:origin,SFTP_PORT:String(sftpPort),SFTP_CONTROL_PORT:String(controlPort)};
     const s = {base,data,root,origin,sftpPort,logs:'',clients:[]};
     const run = (file,extra) => {const child=spawn(process.execPath,[file],{cwd:__dirname,env:{...env,...extra},stdio:['ignore','pipe','pipe']});child.stdout.on('data',b=>s.logs+=b);child.stderr.on('data',b=>s.logs+=b);return child;};
-    const stop = async child => {if(child && child.exitCode===null && child.signalCode===null){child.kill('SIGCONT');child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));}};
+    const stop = async child => {if(child && child.exitCode===null && child.signalCode===null){child.kill('SIGCONT');child.kill('SIGTERM');const force=setTimeout(()=>child.kill('SIGKILL'),5000);await new Promise(resolve=>child.once('exit',resolve));clearTimeout(force);}};
     s.call = async (route,body,token) => {
         const response = await fetch(origin+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(30000)});
         return {status:response.status,data:response.status===204?null:await response.json()};
@@ -60,7 +60,8 @@ async function stack(t, {seed} = {}) {
         await eventually(async()=>assert(await s.available(),'SFTP did not become available'));
     } catch(error) {error.message+=`\n${s.logs.slice(-3000)}`;throw error;}
     // A new account is usable after the next supervisor sweeps have provisioned it.
-    s.first = async username => eventually(()=>s.connect(username));
+    // Refused sign-ins count against the address, so retry sparingly.
+    s.first = async username => eventually(()=>s.connect(username),20000,500);
     return s;
 }
 
@@ -125,7 +126,7 @@ test('SFTP rides out a brief website stall and recovers by itself after a restar
     await s.stopWeb();
     await sleep(4000);
     await assert.rejects(s.op(first.ftp,'stat','file'));
-    await assert.rejects(s.connect('alice'));
+    for(let i=0;i<12;i++) await assert.rejects(s.connect('alice')); // an outage must not lock the address out
     await s.startWeb();await s.login();
     await eventually(async()=>assert(await s.available()));
     const again=await s.first('alice');
