@@ -4,12 +4,11 @@ Updated: 2026-12-29. Sections after "Current state" are **historical** (October)
 
 ## Current state — 2026-12-29
 
-- The Pi (`ssh spi@spi`) runs commit `7a5988a` from `/home/spi/chat` (branch `ChatFile`): the backend alone on `127.0.0.1:3000` serves the built UI, started at boot by crontab. See [production start](docs/OPERATIONS.md#production-start-and-autostart).
-- Tailnet-only: `https://spi.tail380dbe.ts.net:8443/` (admin at `/admin`).
+- The deployment serves the built UI from the backend and starts at boot; it is reachable only over the tailnet. See [production start](docs/OPERATIONS.md#production-start-and-autostart).
 - Development happens on branch `chat-admin`; GitHub pull request #4 into `ChatFile` is open.
-- SFTP is **not activated**. SFTPGo 2.7.6 is unpacked in `/home/spi/sftpgo-2.7.6`. The independent re-review says [do not activate yet](docs/SFTP.md#re-review-before-activation-2026-12-29).
+- SFTP is **not activated**; see [the conditions](docs/SFTP.md#re-review-before-activation-2026-12-29).
 - ClamAV is installed but stopped, and uploads are not scanned yet. See [ClamAV](docs/OPERATIONS.md#clamav).
-- Data backups made before deployments are `/home/spi/chat-data-backup-2026122*`. There is no scheduled backup.
+- There is no scheduled backup.
 
 ## What this is
 

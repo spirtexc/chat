@@ -1,6 +1,6 @@
 # Per-user SFTP (local implementation; not activated)
 
-Status 2026-12-29: the website side (requests and approval) is deployed; the SFTP service is not running. SFTPGo 2.7.6 is unpacked on the Pi in `/home/spi/sftpgo-2.7.6`, and the real-protocol test passed there ([verification](SFTP_VERIFICATION.md#access-on-request-2026-12-29)).
+Status 2026-12-29: the website side (requests and approval) is deployed; the SFTP service is not running. The real-protocol test with SFTPGo 2.7.6 passed ([verification](SFTP_VERIFICATION.md#access-on-request-2026-12-29)).
 
 The optional integration uses [SFTPGo Community 2.7.6](https://github.com/drakkan/sftpgo/releases/tag/v2.7.6) as its filesystem/quota engine and MIT-licensed [ssh2 1.17.0](https://github.com/mscdex/ssh2/tree/v1.17.0) for an SSH/SFTP activity gateway. SFTPGo's AGPL-3.0-only license and notices apply to that separately operated service. No SFTPGo binary is added to the repository; the backend now pins the `ssh2` dependency. The custom gateway mediates bounded raw SFTP packets; it does not implement filesystem operations.
 
@@ -27,44 +27,12 @@ No account has SFTP until the administrator approves it, including accounts that
 
 ## Re-review before activation (2026-12-29)
 
-Independent review of `7a5988a`. Verdict: **do not activate while it would run as `spi`**, which has passwordless `sudo`. No way to sign in or get a home without approval was found.
+An independent review found no way to sign in or get a home without approval, but concluded SFTP is **not ready to be activated**. Before activating:
 
-| Severity | Open finding |
-| --- | --- |
-| HIGH | Running as `spi`, a compromise of the gateway or SFTPGo becomes root. Needs a dedicated account without `sudo`, and a change so the website does not create or `chmod` an `SFTP_ROOT` it does not own. |
-| HIGH | There is no global limit: approved quotas may add up to more than the disk. Needs `SFTP_ROOT` on a fixed-size filesystem. The per-user overshoot by parallel open files (10.8 MB accepted on a 1 MB quota) was [fixed in `448af91`](#one-upload-at-a-time); that fix has not been independently re-reviewed. |
-| MEDIUM | Restoring a website backup gives spaces new IDs; with fewer homes than the hold thresholds the old files are purged at once. Copy `SFTP_ROOT/homes` before any restore. |
-| LOW | A service start slower than 2.5 s never succeeds. Website logout does not end SFTP sessions. An empty space shows usage as unavailable. |
-| Operations | Nothing starts the supervisor at boot; a stale `.supervisor-lock` needs manual removal. |
-
-Conditions to activate: the first two rows fixed, `SFTP_BIND` set to the Tailscale IPv4 address, and Tailscale access for friends limited to ports 8443 and 2022.
-
-## One upload at a time
-
-SFTPGo gives every open write handle the user's whole remaining quota, so the gateway allows each user, across all their connections, **one write-capable open file** (opened with write, append, create or truncate). Clients may queue as many uploads as they like; the server writes them one after another (`scripts/sftp-gateway.js`).
-
-- A further write open gets no reply until the active file is closed. It does not hold up anything else: the same connection's writes and close, reads, listings and other connections carry on. Waiting opens are served in order of arrival, hold no admission, and are not closed by the 15-minute idle limit. At most 128 wait per user (a request over 8 KiB never waits); more are answered with a failure.
-- The turn passes on when the file is closed, the open fails, or the connection ends. If the connection ends mid-upload, the gateway first closes the file upstream so SFTPGo counts the partial file (if SFTPGo itself dropped the session, it waits one second).
-- **Stalled uploads:** while others wait, a connection whose active file receives no write for 60 seconds is disconnected (`writeIdleMs`). This also ends a client that waits for two write handles before writing to either, and affects a tool that keeps a file open for writing without writing to it.
-- A killed SFTPGo never counts the file it was writing, so before the gateway starts, the supervisor has SFTPGo recount every user's space.
-
-Other ways of growing usage past what SFTPGo counts are refused by the gateway:
-
-| Request | Result |
-| --- | --- |
-| Rename or remove of the file being uploaded, or of a folder above it | Failure. Without this SFTPGo's usage drifts, even below zero. |
-| `setstat`/`fsetstat` with a size | Permission denied, also when shrinking. |
-| Write more than 4 MiB past the data received so far | Failure. A file can therefore be up to 4 MiB (sparse, using no disk) larger than the data SFTPGo allowed. |
-| Extensions other than `statvfs`, `fstatvfs`, `fsync`, `limits`, `posix-rename` (all `@openssh.com`) | Unsupported, and not advertised. This covers `hardlink` and `copy-data`. |
-
-### What a waiting upload looks like to the client
-
-| Client | Result |
-| --- | --- |
-| OpenSSH `sftp` 10.0 and Node `ssh2` 1.17 | Measured: waited 50 seconds, then uploaded. Neither has a response timeout by default. |
-| FileZilla (default timeout 20 s), WinSCP (default server response timeout 15 s) | **Not tested.** Both use extra connections for parallel transfers, and a queued transfer longer than their timeout is expected to be reported as a time-out: FileZilla retries a few times and then lists the file as failed; WinSCP asks whether to keep waiting or reconnects. SSH keepalives are not expected to prevent this. |
-
-Until that is tested with those programs, tell their users to set simultaneous transfers to 1 (FileZilla) or to turn off background/parallel transfers (WinSCP), or to raise the timeout. With one transfer at a time the client queues by itself and never waits at the server. WinSCP's parallel upload of a single large file writes distant parts from several connections; expect it not to work and turn it off.
+- run the supervisor under a dedicated account without administrator rights;
+- put `SFTP_ROOT` on its own fixed-size filesystem;
+- set `SFTP_BIND` to the Tailscale address and limit what other tailnet users can reach;
+- copy the personal files before any website backup restore.
 
 ## Account and storage behavior
 
