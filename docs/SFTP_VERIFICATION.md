@@ -54,7 +54,7 @@ An SFTP `stat` through the gateway with 50,000 messages took a median of 52 ms.
 
 ## Access on request (2026-12-29)
 
-Run on the Raspberry Pi (Node 24.21.0) at `d84c997`, in a temporary worktree with temporary data, each file on its own. The run was **interrupted** when the Pi stopped responding.
+Run on the Raspberry Pi (Node 24.21.0) at `d84c997`, in a temporary worktree with temporary data, each file on its own. This first run was **interrupted** when the Pi stopped responding.
 
 | Files | Result |
 | --- | --- |
@@ -62,4 +62,12 @@ Run on the Raspberry Pi (Node 24.21.0) at `d84c997`, in a temporary worktree wit
 | `sftp-hardening`, `sftp`, `static-ui`, `storage`, `writer-lock` (`*.test.js`) | **No result** |
 | `chat-ui` tests and `npm run build` | **Not run** |
 
-So the new end-to-end case in `sftp-hardening.test.js` (fake SFTPGo) and the new real SFTPGo 2.7.6 checks in `sftp.test.js` (off refuses sign-in and keeps files, approval shows them again, reported usage) have **not run**. The real test passed 3/3 at `001f9c0`, before this change. A test-only fix after the run (`sftp.test.js`, so its unapproved account cannot expire mid-test) has not run either. The UI has not been built or viewed.
+The files without a result were run later the same day at `6e1af98`, with ClamAV stopped to free memory:
+
+| Files | Result |
+| --- | --- |
+| `sftp-hardening` (6), `static-ui` (1), `storage` (19), `writer-lock` (1), `sftp` with real SFTPGo 2.7.6 (11) | 38 tests passed, 0 failed, 0 skipped |
+| `chat-ui` tests | 27 passed |
+| `npm run build` | Succeeded |
+
+This includes the real-protocol check that turning access off refuses sign-in and keeps the files, and that approving again shows them. The panel and admin page have not been viewed in a browser.
