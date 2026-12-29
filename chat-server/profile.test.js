@@ -126,7 +126,10 @@ test('rename keeps identity and data, refuses taken names and needs the password
     assert.equal((await rename('new_alice', '')).status, 403);
     assert.equal((await app.call('/api/profile', { token: a.token })).status, 200, 'a wrong password does not sign out');
     for (const name of ['ab', 'has space', 'x'.repeat(33), '中文名字']) assert.equal((await rename(name)).status, 400, name);
-    for (const name of ['ren_bob', 'REN_BOB', 'gone_carl', 'Gone_Carl', 'profile_admin']) assert.equal((await rename(name)).status, 409, name);
+    // Another account asks: each account has its own budget of password checks.
+    for (const name of ['old_alice', 'OLD_ALICE', 'gone_carl', 'Gone_Carl', 'profile_admin']) {
+        assert.equal((await rename(name, PASSWORD, b.token)).status, 409, name);
+    }
     assert.equal((await rename('Old_Alice')).status, 200, 'own case change is allowed');
     assert.equal((await rename('new_alice')).data.userId, a.userId);
 
