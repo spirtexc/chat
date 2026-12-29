@@ -3,6 +3,7 @@ import Login from './components/Login';
 import Sidebar from './components/Sidebar';
 import ChatWindow from './components/ChatWindow';
 import { MyInviteCard } from './components/InviteCard';
+import { inviteCardError } from './utils/invitations';
 import { authService } from './services/auth';
 import { chatService } from './services/chatService';
 import { subscribeAccountEvents } from './services/accountEvents';
@@ -281,7 +282,7 @@ function App() {
         invites = [invite, ...invites.filter(item => item.code !== invite.code)];
         try { await navigator.clipboard.writeText(invite.code); copiedCode = invite.code; } catch { /* the card has a Copy button */ }
       }
-      setInviteCard({ invites, error, copiedCode });
+      setInviteCard({ invites, error: inviteCardError(error, invites.length), copiedCode });
     } finally { inviteBusy.current = false; }
   };
 

@@ -16,3 +16,9 @@ export function inviteStatus(invite, outstanding, now) {
   if (invite.expiresAt <= now) return 'expired';
   return outstanding ? 'unused' : 'used';
 }
+
+// Why no new code was made. Full slots need no message when the card can show
+// the codes that fill them; other failures are always reported.
+export function inviteCardError(error, codeCount) {
+  return codeCount && error === 'You have no invitation slots available' ? '' : error;
+}
