@@ -2,8 +2,11 @@ import { Fragment, useMemo, useState } from 'react';
 import { authService } from '../services/auth';
 import { embedsFor, soleEmbed, splitLinks, uploadedMedia } from '../utils/media';
 import { LinkEmbed, UploadedMedia } from './MessageMedia';
+import { Avatar, NameTag } from './Avatar';
+import { useT } from '../utils/i18n';
 
-export default function MessageBubble({ message, isOwn, senderName }) {
+export default function MessageBubble({ message, isOwn, sender }) {
+  const t = useT();
   const time = useMemo(() => {
     return new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }, [message.timestamp]);
@@ -31,7 +34,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
   return (
     <div className={`message-row ${isOwn ? 'own' : 'other'}`}>
       <div className={`message-content ${fileMedia || (!message.fileId && embeds.length) ? 'has-media' : ''}`}>
-        {!isOwn && <div className="sender-name">{senderName || message.senderId}</div>}
+        {!isOwn && <div className="sender-name"><Avatar userId={message.senderId} profile={sender} size={22} /> <NameTag profile={sender} fallback={message.senderId} /></div>}
         <div className={`bubble ${message.sendFailed ? 'failed' : ''}`}>
           {message.fileId ? (
             <>
@@ -39,7 +42,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
             <div className="file-attachment">
               <div className="file-icon">📄</div>
               <div className="file-details">
-                <div className="file-name">{message.fileMissing ? '已失效' : message.fileExpired ? '已過期' : (message.fileName || "Unknown File")}</div>
+                <div className="file-name">{message.fileMissing ? '已失效' : message.fileExpired ? '已過期' : (message.fileName || t('unknownFile'))}</div>
                 <div className="file-size">{message.fileSize ? (message.fileSize / 1024).toFixed(1) + ' KB' : ''}</div>
                 {!message.fileMissing && !message.fileExpired && <a
                   href={`/api/files/${message.fileId}`}
@@ -47,7 +50,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
                   className="download-link"
                   onClick={handleDownload}
                 >
-                  Download
+                  {t('download')}
                 </a>}
               </div>
             </div>
@@ -55,7 +58,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
           ) : sole && !soleFailed ? (
             <>
               <LinkEmbed media={sole} onFail={() => setSoleFailed(true)} />
-              <a className="media-source" href={segments.find(segment => segment.type === 'link').value} target="_blank" rel="noopener noreferrer">Open original ↗</a>
+              <a className="media-source" href={segments.find(segment => segment.type === 'link').value} target="_blank" rel="noopener noreferrer">{t('openOriginal')}</a>
             </>
           ) : message.content ? (
             <>
@@ -69,7 +72,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
               </div>
               {!sole && embeds.map((media, index) => <LinkEmbed key={`${index}:${media.src}`} media={media} />)}
             </>
-          ) : (message.sendFailed ? '訊息未發送' : '')}
+          ) : (message.sendFailed ? t('notSent') : '')}
           {message.sendFailed && <span className="send-failed" title={message.sendError || message.error}>❗</span>}
         </div>
         <div className="timestamp">{time}</div>

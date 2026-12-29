@@ -258,3 +258,23 @@ test('SFTP keeps one account name through a rename and drops admissions after a 
     const fresh = await signIn('ftp_renamed', 'ftp-new-pass-2');
     assert.equal((await control('begin', { username: 'ftp_renamed', space, version: fresh.data.authVersion })).status, 200);
 });
+
+test('website backup and restore carry avatar files', t => {
+    const { Storage } = require('./storage');
+    const { backup, restore } = require('./maintenance');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-avatar-backup-'));
+    const storage = new Storage(path.join(root, 'data'), { projectRoot: root });
+    const state = { sessions: {}, adminSessions: {}, uploads: {} };
+    storage.load(state);
+    t.after(() => { storage.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    fs.mkdirSync(path.join(root, 'data', 'archive', 'avatars'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'data', 'archive', 'avatars', 'a.png'), PNG);
+    state.users.alice = { userId: 'user_100_0000000000000001', username: 'alice', passwordHash: 'fixture',
+        registerDate: Date.now(), nickname: 'A', avatar: { file: 'a.png', version: '1', type: 'image/png' } };
+    storage.save(state);
+    storage.updateSettings({ revision: 0, backupRetentionCount: 1 }, 'test-admin');
+    const result = backup(storage, state);
+    const restored = path.join(root, 'restored');
+    restore(path.join(storage.view().backupResolvedDestination, result.name), restored);
+    assert.ok(fs.readFileSync(path.join(restored, 'archive', 'avatars', 'a.png')).equals(PNG));
+});

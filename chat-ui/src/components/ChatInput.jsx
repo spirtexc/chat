@@ -1,7 +1,9 @@
 import { useState, useRef } from 'react';
 import { pasteSeparator } from '../utils/media';
+import { useT } from '../utils/i18n';
 
 export default function ChatInput({ onSendMessage, onFileUpload, disabled }) {
+  const t = useT();
   const [text, setText] = useState('');
   const fileInputRef = useRef(null);
 
@@ -50,7 +52,7 @@ export default function ChatInput({ onSendMessage, onFileUpload, disabled }) {
         className="attach-btn"
         onClick={() => fileInputRef.current?.click()}
         disabled={disabled}
-        title="Attach File"
+        title={t('attach')}
       >
         📎
       </button>
@@ -61,12 +63,12 @@ export default function ChatInput({ onSendMessage, onFileUpload, disabled }) {
         onChange={(e) => setText(e.target.value)}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
-        placeholder={disabled ? "Chat disabled" : "Type a message..."}
+        placeholder={t(disabled ? 'chatDisabled' : 'messagePlaceholder')}
         disabled={disabled}
         className="message-input"
       />
       <button type="submit" disabled={disabled || !text.trim()} className="send-btn">
-        Send
+        {t('send')}
       </button>
 
       <style jsx="true">{`

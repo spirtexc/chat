@@ -7,6 +7,12 @@ import { inviteCardError } from './utils/invitations';
 import { authService } from './services/auth';
 import { chatService } from './services/chatService';
 import { subscribeAccountEvents } from './services/accountEvents';
+import ProfilePanel from './components/ProfilePanel';
+import { Avatar, NameTag, clearAvatarCache } from './components/Avatar';
+import { profileService } from './services/profileService';
+import { useProfiles } from './utils/useProfiles';
+import { plainName } from './utils/profile';
+import { useT } from './utils/i18n';
 
 function App() {
   const [session, setSession] = useState(null);
@@ -18,11 +24,20 @@ function App() {
   const [chats, setChats] = useState({ public: null, groups: [], privates: [] });
   const [activeChat, setActiveChat] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [usernamesMap, setUsernamesMap] = useState({}); // { [userId]: username }
+  const [profileOpen, setProfileOpen] = useState(false);
   const [dmRequests, setDmRequests] = useState([]);
   const [failedMessages, setFailedMessages] = useState([]);
   const [inviteCard, setInviteCard] = useState(null);
   const inviteBusy = useRef(false);
+  const t = useT();
+  const [profiles, updateProfile] = useProfiles(session, session ? [
+    session.userId,
+    ...messages.map(message => message.senderId),
+    ...chats.privates.map(chat => chat.id),
+    ...dmRequests.map(request => request.userId),
+    activeChat?.type === 'private' ? activeChat.id : null,
+  ] : []);
+  const ownProfile = profiles[session?.userId];
 
   const clearLocalSession = useCallback(() => {
     authService.clearSession();
@@ -33,7 +48,8 @@ function App() {
     setChats({ public: null, groups: [], privates: [] });
     setActiveChat(null);
     setMessages([]);
-    setUsernamesMap({});
+    setProfileOpen(false);
+    clearAvatarCache();
     setDmRequests([]);
     setFailedMessages([]);
     setInviteCard(null);
@@ -220,27 +236,12 @@ function App() {
     };
   }, [session, activeChat, loadChats, loadDMRequests, clearLocalSession]);
 
-  // 5. Build Usernames Map for Messages
+  // 5. The username can change here or in another browser.
   useEffect(() => {
-    if (!messages.length) return;
-
-    const resolveUsernames = async () => {
-      const missingIds = [...new Set(messages.map(m => m.senderId))]
-        .filter(id => !usernamesMap[id]);
-
-      if (missingIds.length === 0) return;
-
-      try {
-        const newNames = await authService.getUsernames(missingIds);
-        if (authService.isCurrentSession(session?.token)) setUsernamesMap(prev => ({ ...prev, ...newNames }));
-      } catch (err) {
-        console.error("Failed to resolve usernames for messages:", err);
-      }
-    };
-
-    resolveUsernames();
-  }, [messages, usernamesMap, session]);
-
+    if (!session || !ownProfile || ownProfile.username === session.username) return;
+    if (!authService.isCurrentSession(session.token)) return;
+    setSession(authService.updateSession({ username: ownProfile.username }));
+  }, [session, ownProfile]);
 
   const handleLogin = (newSession) => {
     setSession(newSession);
@@ -292,18 +293,9 @@ function App() {
       await loadDMRequests();
       if (!authService.isCurrentSession(session.token)) return;
       if (decision === 'accept') {
-        setActiveChat({ id: userId, name: usernamesMap[userId] || userId, type: 'private' });
+        setActiveChat({ id: userId, name: profiles[userId]?.username || userId, type: 'private' });
         await loadChats();
       }
-    } catch (error) { alert(error.message); }
-  };
-
-  const handleDeleteAccount = async () => {
-    if (!window.confirm('Delete this account? Group membership and sessions will be removed.')) return;
-    try {
-      const response = await authService.authorizedFetch('/api/account', { method: 'DELETE', headers: authService.getAuthHeaders() });
-      if (!response.ok) throw new Error('Account deletion failed');
-      handleLogout();
     } catch (error) { alert(error.message); }
   };
 
@@ -321,23 +313,23 @@ function App() {
       loadChats();
       setActiveChat(newPrivate);
     } catch (err) {
-      alert("Error starting private chat: " + err.message);
+      alert(t('privateError', { error: err.message }));
     }
   };
 
   const handleAddMember = async () => {
     if (!activeChat || activeChat.type !== 'group') return;
-    const identifier = prompt("Enter Username or User ID to add:");
+    const identifier = prompt(t('addMemberPrompt'));
     if (identifier) {
       try {
         const success = await chatService.addGroupMember(activeChat.id, identifier);
         if (success) {
-          alert("Member added!");
+          alert(t('memberAdded'));
         } else {
-          alert("Failed to add member (maybe already exists?)");
+          alert(t('memberFailed'));
         }
       } catch (err) {
-        alert("Error adding member: " + err.message);
+        alert(t('memberError', { error: err.message }));
       }
     }
   };
@@ -347,23 +339,18 @@ function App() {
 
     try {
       const members = activeChat.members;
-      const usernamesMap = await authService.getUsernames(members);
-
-      const validMembers = members.map(id => {
-        const name = usernamesMap[id] || 'Unknown User';
-        return `- ${name} (@${id})`;
-      });
-
-      alert(`Group Members (${validMembers.length}):\n\n${validMembers.join('\n')}`);
+      const found = await profileService.getProfiles(members.slice(0, 100));
+      const lines = members.map(id => `- ${plainName(found[id], t('unknownUser'))} (#${id})`);
+      alert(`${t('membersList', { count: lines.length })}\n\n${lines.join('\n')}`);
     } catch (err) {
-      alert("Error fetching members: " + err.message);
+      alert(t('membersError', { error: err.message }));
     }
   };
 
-  if (loading) return <div className="loading-screen">Loading...</div>;
+  if (loading) return <div className="loading-screen">{t('loading')}</div>;
 
   if (sessionCheckError) return <div className="loading-screen" role="alert">
-    <p>{sessionCheckError}</p><button onClick={() => setSessionCheckVersion(value => value + 1)}>Retry</button>
+    <p>{t('sessionUnverified')}</p><button onClick={() => setSessionCheckVersion(value => value + 1)}>{t('retry')}</button>
   </div>;
 
   if (!session) {
@@ -377,6 +364,7 @@ function App() {
         chats={chats}
         activeChat={activeChat}
         onSelectChat={handleSelectChat}
+        profiles={profiles}
         onCreateGroup={handleCreateGroup}
         onCreatePrivate={handleCreatePrivate}
         dmRequests={dmRequests}
@@ -391,22 +379,21 @@ function App() {
             <button
               className="menu-toggle"
               onClick={() => setIsSidebarOpen(true)}
-              aria-label="Toggle Sidebar"
+              aria-label={t('toggleSidebar')}
             >
               ☰
             </button>
-            <div className="user-info">
-              <div className="avatar">{session.username[0].toUpperCase()}</div>
-              <div className="details">
-                <span className="username">{session.username}</span>
+            <button type="button" className="user-info" onClick={() => setProfileOpen(true)} title={t('editProfile')}
+              disabled={!ownProfile}>
+              <Avatar userId={session.userId} profile={ownProfile || { username: session.username }} />
+              <span className="details">
+                <span className="username"><NameTag profile={ownProfile} fallback={session.username} /></span>
                 <span className="userid">#{session.userId}</span>
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
           <div className="account-actions">
-            <button onClick={handleCreateInvite} className="logout-btn">Invite</button>
-            <button onClick={handleDeleteAccount} className="logout-btn">Delete account</button>
-            <button onClick={handleLogout} className="logout-btn">Logout</button>
+            <button onClick={handleLogout} className="logout-btn">{t('logout')}</button>
           </div>
         </div>
 
@@ -414,12 +401,15 @@ function App() {
           activeChat={activeChat}
           messages={[...messages, ...failedMessages.filter(m => activeChat && m.targetType === activeChat.type && m.targetId === activeChat.id)]}
           currentUser={session}
-          usernamesMap={usernamesMap}
+          profiles={profiles}
           onSendMessage={handleSendMessage}
           onAddMember={handleAddMember}
           onViewMembers={handleViewMembers}
         />
       </main>
+      {profileOpen && ownProfile && <ProfilePanel userId={session.userId} profile={ownProfile}
+        onSaved={updateProfile} onClose={() => setProfileOpen(false)} onDeleted={handleLogout}
+        onInvite={() => { setProfileOpen(false); handleCreateInvite(); }} />}
       {inviteCard && <MyInviteCard initial={inviteCard.invites} error={inviteCard.error} copiedCode={inviteCard.copiedCode}
         loadInvites={chatService.getInvites} onClose={() => setInviteCard(null)} />}
 
@@ -473,23 +463,23 @@ function App() {
         }
 
         .user-info {
+          background: transparent;
+          color: inherit;
+          padding: 0.25rem 0.4rem;
+          text-align: left;
+          font-weight: 400;
+          min-width: 0;
           display: flex;
           align-items: center;
           gap: 0.75rem;
         }
 
-        .avatar {
-          width: 32px;
-          height: 32px;
-          background: var(--accent-color);
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-weight: 600;
-          color: white;
-          font-size: 0.9rem;
+        .user-info:hover {
+          background: var(--bg-tertiary);
         }
+
+        .left-group, .details { min-width: 0; }
+        .details span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
         .details {
           display: flex;

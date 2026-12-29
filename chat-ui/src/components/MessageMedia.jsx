@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { authService } from '../services/auth';
+import { useT } from '../utils/i18n';
 
 // Media loaded from a third-party (or any linked) host. The link in the message
 // text stays usable if the embed fails.
@@ -39,6 +40,7 @@ export function LinkEmbed({ media, onFail }) {
 // the bytes are fetched and shown through a temporary blob URL. Video and audio
 // stream from a short-lived ticket URL instead. Both wait until scrolled near.
 export function UploadedMedia(props) {
+  const t = useT();
   const holder = useRef(null);
   const [near, setNear] = useState(false);
 
@@ -58,13 +60,14 @@ export function UploadedMedia(props) {
 
   return (
     <div className="uploaded-media" ref={holder}>
-      {!near ? <div className="media-status">Loading…</div>
+      {!near ? <div className="media-status">{t('mediaLoading')}</div>
         : props.media.kind === 'image' ? <UploadedImage {...props} /> : <StreamedMedia {...props} />}
     </div>
   );
 }
 
 function UploadedImage({ fileId, fileName, media }) {
+  const t = useT();
   const [attempt, setAttempt] = useState(0);
   const [url, setUrl] = useState(null);
   const [error, setError] = useState('');
@@ -83,7 +86,7 @@ function UploadedImage({ fileId, fileName, media }) {
         objectUrl = URL.createObjectURL(new Blob([blob], { type: media.type }));
         setUrl(objectUrl);
       } catch {
-        if (!controller.signal.aborted) setError('Could not load preview');
+        if (!controller.signal.aborted) setError('previewFailed');
       }
     })();
     return () => {
@@ -95,20 +98,21 @@ function UploadedImage({ fileId, fileName, media }) {
   if (error) {
     return (
       <>
-        <button type="button" className="media-load" onClick={() => { setError(''); setUrl(null); setAttempt(attempt + 1); }}>Retry image</button>
-        <div className="media-status" role="alert">{error}</div>
+        <button type="button" className="media-load" onClick={() => { setError(''); setUrl(null); setAttempt(attempt + 1); }}>{t('retryMedia')}</button>
+        <div className="media-status" role="alert">{t(error)}</div>
       </>
     );
   }
   return url
-    ? <img className="media-image" src={url} alt={fileName} onError={() => setError('This browser cannot show this file; use Download')} />
-    : <div className="media-status">Loading image…</div>;
+    ? <img className="media-image" src={url} alt={fileName} onError={() => setError('cannotShow')} />
+    : <div className="media-status">{t('mediaLoading')}</div>;
 }
 
 // The server supports Range requests, so playback starts before the download
 // ends and seeking works. A ticket expires after a few minutes; on the next
 // failed request a new one is fetched and playback resumes where it was.
 function StreamedMedia({ fileId, media }) {
+  const t = useT();
   const [attempt, setAttempt] = useState(0);
   const [url, setUrl] = useState(null);
   const [error, setError] = useState('');
@@ -127,7 +131,7 @@ function StreamedMedia({ fileId, media }) {
         resume.current.loadedAt = Date.now();
         setUrl(ticket.url);
       } catch {
-        if (!controller.signal.aborted) setError('Could not load preview');
+        if (!controller.signal.aborted) setError('previewFailed');
       }
     })();
     return () => controller.abort();
@@ -142,12 +146,12 @@ function StreamedMedia({ fileId, media }) {
   if (error) {
     return (
       <>
-        <button type="button" className="media-load" onClick={retry}>Retry {media.kind}</button>
-        <div className="media-status" role="alert">{error}</div>
+        <button type="button" className="media-load" onClick={retry}>{t('retryMedia')}</button>
+        <div className="media-status" role="alert">{t(error)}</div>
       </>
     );
   }
-  if (!url) return <div className="media-status">Loading {media.kind}…</div>;
+  if (!url) return <div className="media-status">{t('mediaLoading')}</div>;
 
   const Player = media.kind === 'video' ? 'video' : 'audio';
   return (
@@ -167,7 +171,7 @@ function StreamedMedia({ fileId, media }) {
       }}
       onError={() => {
         // Failing again right after a new ticket means the file itself.
-        if (Date.now() - resume.current.loadedAt < 10_000) setError('This browser cannot play this file; use Download');
+        if (Date.now() - resume.current.loadedAt < 10_000) setError('cannotPlay');
         else retry();
       }}
     />

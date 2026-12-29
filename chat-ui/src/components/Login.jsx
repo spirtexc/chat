@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { authService } from '../services/auth';
+import { useT } from '../utils/i18n';
 
 export default function Login({ onLoginSuccess }) {
+    const t = useT();
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [inviteCode, setInviteCode] = useState('');
@@ -28,42 +30,42 @@ export default function Login({ onLoginSuccess }) {
     return (
         <div className="login-container">
             <div className="login-card">
-                <h2 className="login-title">Welcome Back</h2>
-                <p className="login-subtitle">Enter your credentials to access the chat</p>
+                <h2 className="login-title">{t('welcome')}</h2>
+                <p className="login-subtitle">{t('loginSubtitle')}</p>
 
                 <form onSubmit={handleSubmit} className="login-form">
                     <div className="input-group">
-                        <label htmlFor="username">Username</label>
+                        <label htmlFor="username">{t('username')}</label>
                         <input
                             id="username"
                             type="text"
                             value={username}
                             onChange={(e) => setUsername(e.target.value)}
-                            placeholder="Enter username"
+                            placeholder={t('usernameHint')}
                             autoComplete="username"
                         />
                     </div>
 
                     <div className="input-group">
-                        <label htmlFor="inviteCode">Invitation code (new accounts)</label>
+                        <label htmlFor="inviteCode">{t('inviteLabel')}</label>
                         <input
                             id="inviteCode"
                             type="text"
                             value={inviteCode}
                             onChange={(e) => setInviteCode(e.target.value)}
-                            placeholder="Required to register"
+                            placeholder={t('inviteHint')}
                             autoComplete="off"
                         />
                     </div>
 
                     <div className="input-group">
-                        <label htmlFor="password">Password</label>
+                        <label htmlFor="password">{t('password')}</label>
                         <input
                             id="password"
                             type="password"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Enter password"
+                            placeholder={t('passwordHint')}
                             autoComplete="current-password"
                         />
                     </div>
@@ -71,12 +73,12 @@ export default function Login({ onLoginSuccess }) {
                     {error && <div className="error-message">{error}</div>}
 
                     <button type="submit" disabled={loading} className="login-button">
-                        {loading ? <span className="loader"></span> : 'Enter Chat'}
+                        {loading ? <span className="loader"></span> : t('enterChat')}
                     </button>
                 </form>
 
                 <p className="login-footer">
-                    New accounts require a one-use invitation code.
+                    {t('inviteOnly')}
                 </p>
             </div>
 

@@ -1,0 +1,2 @@
+.avatar-circle { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; vertical-align: middle; border-radius: 50%; object-fit: cover; background: var(--accent-color); color: white; font-weight: 600; line-height: 1; }
+.handle { font-size: .85em; opacity: .65; font-weight: 400; }

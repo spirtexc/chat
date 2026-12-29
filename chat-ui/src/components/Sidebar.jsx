@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import { Avatar, NameTag } from './Avatar';
+import { useT } from '../utils/i18n';
 
-export default function Sidebar({ session, chats, activeChat, onSelectChat, onCreateGroup, onCreatePrivate, dmRequests = [], onDMRequestDecision, isOpen, onClose }) {
+export default function Sidebar({ session, chats, activeChat, onSelectChat, onCreateGroup, onCreatePrivate, dmRequests = [], onDMRequestDecision, isOpen, onClose, profiles = {} }) {
+    const t = useT();
     const [showCreateMenu, setShowCreateMenu] = useState(false);
 
     const isActive = (chat) => chat && activeChat?.id === chat.id && activeChat?.type === chat.type;
@@ -8,10 +11,10 @@ export default function Sidebar({ session, chats, activeChat, onSelectChat, onCr
     const handleCreateClick = (type) => {
         setShowCreateMenu(false);
         if (type === 'group') {
-            const name = prompt("Enter Group Name:");
+            const name = prompt(t('groupNamePrompt'));
             if (name) onCreateGroup(name);
         } else {
-            const targetId = prompt("Enter Username or User ID to chat with:");
+            const targetId = prompt(t('chatWithPrompt'));
             if (targetId) onCreatePrivate(targetId);
         }
     };
@@ -21,21 +24,21 @@ export default function Sidebar({ session, chats, activeChat, onSelectChat, onCr
             {isOpen && <div className="sidebar-overlay" onClick={onClose} />}
             <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
                 <div className="section">
-                    <h3 className="section-title">Public</h3>
+                    <h3 className="section-title">{t('public')}</h3>
                     <div
                         className={`chat-item ${isActive(chats.public) ? 'active' : ''}`}
                         onClick={() => onSelectChat(chats.public)}
                     >
-                        # Public Chat
+                        # {t('publicChat')}
                     </div>
                 </div>
 
                 <div className="section">
                     <h3 className="section-title">
-                        Groups
+                        {t('groups')}
                         <button className="add-btn" onClick={() => handleCreateClick('group')}>+</button>
                     </h3>
-                    {chats.groups.length === 0 && <div className="empty-list">No groups</div>}
+                    {chats.groups.length === 0 && <div className="empty-list">{t('noGroups')}</div>}
                     {chats.groups.map(g => (
                         <div
                             key={g.id}
@@ -48,16 +51,17 @@ export default function Sidebar({ session, chats, activeChat, onSelectChat, onCr
                 </div>
 
                 <div className="section">
-                    <h3 className="section-title">Message requests</h3>
-                    {dmRequests.length === 0 && <div className="empty-list">No requests</div>}
+                    <h3 className="section-title">{t('requests')}</h3>
+                    {dmRequests.length === 0 && <div className="empty-list">{t('noRequests')}</div>}
                     {dmRequests.map(request => (
                         <div className="request-card" key={request.userId}>
                             <button className="request-name" onClick={() => onSelectChat({ id: request.userId, name: request.username, type: 'private' })}>
-                                @{request.username}: {request.firstMessage?.content || 'File request'}
+                                <Avatar userId={request.userId} profile={profiles[request.userId]} size={20} />{' '}
+                                <NameTag profile={profiles[request.userId]} fallback={request.username} />: {request.firstMessage?.content || t('fileRequest')}
                             </button>
                             <div className="request-actions">
-                                <button onClick={() => onDMRequestDecision(request.userId, 'accept')}>Accept</button>
-                                <button onClick={() => onDMRequestDecision(request.userId, 'reject')}>Decline</button>
+                                <button onClick={() => onDMRequestDecision(request.userId, 'accept')}>{t('accept')}</button>
+                                <button onClick={() => onDMRequestDecision(request.userId, 'reject')}>{t('decline')}</button>
                             </div>
                         </div>
                     ))}
@@ -65,17 +69,18 @@ export default function Sidebar({ session, chats, activeChat, onSelectChat, onCr
 
                 <div className="section">
                     <h3 className="section-title">
-                        Private
+                        {t('private')}
                         <button className="add-btn" onClick={() => handleCreateClick('private')}>+</button>
                     </h3>
-                    {chats.privates.length === 0 && <div className="empty-list">No chats</div>}
+                    {chats.privates.length === 0 && <div className="empty-list">{t('noChats')}</div>}
                     {chats.privates.map(p => (
                         <div
                             key={p.id}
                             className={`chat-item ${isActive(p) ? 'active' : ''}`}
                             onClick={() => onSelectChat(p)}
                         >
-                            @ {p.name}
+                            <Avatar userId={p.id} profile={profiles[p.id]} size={22} />{' '}
+                            <NameTag profile={profiles[p.id]} fallback={p.name} />
                         </div>
                     ))}
                 </div>
