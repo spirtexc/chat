@@ -14,6 +14,9 @@ const call = async (action, body) => {
     if (!response.ok) throw new Error('SFTP authority unavailable or denied');
     return response.json();
 };
+// Per-connection request queue high-water marks. Reaching either stops reading the
+// channel (SSH window backpressure); it is not an error.
+const QUEUE_BYTES = 1048576, QUEUE_PACKETS = 64;
 const sockets = new Set();
 const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Chat-SFTP-activity-gateway'}, (connection, info) => {
     connection.setNoDelay(true);
@@ -57,10 +60,12 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
                     }
                     return buffer;
                 };
+                const full = () => queued>=QUEUE_BYTES || queue.length>=QUEUE_PACKETS;
                 const pump = async () => {
                     if(busy || !queue.length)return;
                     busy=true;
                     const packet=queue.shift();queued-=packet.length;
+                    if(local.isPaused() && !full())local.resume();
                     const type=packet[4];
                     // Initialization is not user activity. Every other request requires admission.
                     if(type===1){inflight={init:true};remote.write(packet);return;}
@@ -72,8 +77,11 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
                 local.on('data',chunk=>{
                     try{
                         input=frame(Buffer.concat([input,chunk]),packet=>{
-                            queued+=packet.length;if(queued>1048576 || queue.length>=64)throw new Error('SFTP queue limit');queue.push(packet);
+                            queued+=packet.length;queue.push(packet);
                         });
+                        // The overshoot past a mark is at most the chunk just framed. ssh2 stops
+                        // extending the client's window once the unread channel buffer is full.
+                        if(full())local.pause();
                         void pump().catch(close);
                     }catch{close();}
                 });
