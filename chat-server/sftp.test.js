@@ -206,7 +206,7 @@ test('registry refuses another installation and holds mass revocation until conf
         registry.observe([]);
         assert.deepEqual(registry.held(),[id(2),id(3),id(4)]);
         assert.deepEqual(registry.due(Date.now(),false),[id(1)]);assert.deepEqual(registry.revoked(),[id(1)]);
-        assert.throws(()=>registry.observe([])||registry.purge('../x'));
+        registry.observe([]);assert.throws(()=>registry.purge(id(2)));
         // The right data restores a held space; a confirmed deletion stays deleted.
         registry.observe([users[0],users[1]]);
         assert(!registry.entries[id(2)].revoked);assert(registry.entries[id(1)].revoked);

@@ -66,7 +66,7 @@ class Registry {
         return result;
     }
     purge(id) {
-        if (!this.entries[id]?.revoked) throw new Error('Cannot purge active space');
+        if (!this.entries[id]?.revoked || this.entries[id].held) throw new Error('Cannot purge active or held space');
         const home = this.home(id); assertNoSymlinks(path.dirname(home));
         // rm does not traverse interior symlinks; users cannot create them via granted permissions.
         if (fs.existsSync(home) && fs.lstatSync(home).isSymbolicLink()) throw new Error('Unsafe personal-space root');
