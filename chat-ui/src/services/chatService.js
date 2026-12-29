@@ -92,6 +92,14 @@ export const chatService = {
         return data;
     },
 
+    // Outstanding codes of the signed-in user, with the server's clock.
+    getInvites: async () => {
+        const res = await authService.authorizedFetch(`${API_URL}/invites`, { headers: authService.getAuthHeaders(), cache: 'no-store' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `Invite request failed (${res.status})`);
+        return { invites: data, now: Date.parse(res.headers.get('date')) || Date.now() };
+    },
+
     getDMRequests: async () => {
         const res = await authService.authorizedFetch(`${API_URL}/dm-requests`, { headers: authService.getAuthHeaders() });
         if (!res.ok) throw new Error(`DM requests failed (${res.status})`);

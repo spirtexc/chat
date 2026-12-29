@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Login from './components/Login';
 import Sidebar from './components/Sidebar';
 import ChatWindow from './components/ChatWindow';
+import { MyInviteCard } from './components/InviteCard';
 import { authService } from './services/auth';
 import { chatService } from './services/chatService';
 import { subscribeAccountEvents } from './services/accountEvents';
@@ -19,6 +20,8 @@ function App() {
   const [usernamesMap, setUsernamesMap] = useState({}); // { [userId]: username }
   const [dmRequests, setDmRequests] = useState([]);
   const [failedMessages, setFailedMessages] = useState([]);
+  const [inviteCard, setInviteCard] = useState(null);
+  const inviteBusy = useRef(false);
 
   const clearLocalSession = useCallback(() => {
     authService.clearSession();
@@ -32,6 +35,7 @@ function App() {
     setUsernamesMap({});
     setDmRequests([]);
     setFailedMessages([]);
+    setInviteCard(null);
     setIsSidebarOpen(false);
   }, []);
 
@@ -264,11 +268,21 @@ function App() {
   };
 
   const handleCreateInvite = async () => {
+    if (inviteBusy.current) return;
+    inviteBusy.current = true;
     try {
-      const invite = await chatService.createInvite();
-      try { await navigator.clipboard.writeText(invite.code); } catch { /* shown below */ }
-      alert(`Invitation code (expires in 3 days):\n${invite.code}`);
-    } catch (error) { alert(error.message); }
+      let invite = null, error = '', invites = [], copiedCode = '';
+      try { invite = await chatService.createInvite(); }
+      catch (failure) { error = failure.message; }
+      // Also show earlier outstanding codes, e.g. when both slots are taken.
+      try { invites = (await chatService.getInvites()).invites; } catch { /* the new code is still shown */ }
+      if (!authService.isCurrentSession(session.token)) return;
+      if (invite) {
+        invites = [invite, ...invites.filter(item => item.code !== invite.code)];
+        try { await navigator.clipboard.writeText(invite.code); copiedCode = invite.code; } catch { /* the card has a Copy button */ }
+      }
+      setInviteCard({ invites, error, copiedCode });
+    } finally { inviteBusy.current = false; }
   };
 
   const handleDMRequestDecision = async (userId, decision) => {
@@ -405,6 +419,8 @@ function App() {
           onViewMembers={handleViewMembers}
         />
       </main>
+      {inviteCard && <MyInviteCard initial={inviteCard.invites} error={inviteCard.error} copiedCode={inviteCard.copiedCode}
+        loadInvites={chatService.getInvites} onClose={() => setInviteCard(null)} />}
 
       <style jsx="true">{`
         .app-layout {
