@@ -190,6 +190,7 @@ const INVITE_TTL_MS = durationFromEnv('INVITE_TTL_MS', 3 * 24 * 60 * 60 * 1000);
 const ACCOUNT_INACTIVITY_MS = durationFromEnv('ACCOUNT_INACTIVITY_MS', 7 * 24 * 60 * 60 * 1000);
 const LIFECYCLE_INTERVAL_MS = durationFromEnv('LIFECYCLE_INTERVAL_MS', 60 * 1000);
 const FILE_RETENTION_MS = durationFromEnv('FILE_RETENTION_MS', 7 * 24 * 60 * 60 * 1000);
+const UPLOAD_PROOF_TTL_MS = durationFromEnv('UPLOAD_PROOF_TTL_MS', 2 * 60 * 1000);
 const DM_PENDING_LIMIT = 5;
 const DM_FAILURE_TEXT = '訊息未發送：用戶未接受好友請求';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -315,9 +316,62 @@ function sha256File(filePath) {
     return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
+// Each send has its own file record (name, owner, expiry), but records with the
+// same content may share one stored path and one archive copy.
+const sameContent = (file, hash, size) => file.size === size && String(file.hash).toLowerCase() === hash.toLowerCase();
+function storedBytesPresent(file) {
+    try {
+        safePath(DATA_DIR, path.relative(DATA_DIR, file.path));
+        const stat = fs.lstatSync(file.path);
+        return stat.isFile() && stat.size === file.size;
+    } catch { return false; }
+}
+const archiveLocation = file => file.archivePath || file.archiveSource;
+// The record's archive copy, only if its content is intact.
+function intactArchive(file, checked) {
+    const location = archiveLocation(file);
+    if (!location) return false;
+    if (!checked.has(location)) {
+        let digest = null;
+        try { digest = sha256File(location); } catch {}
+        checked.set(location, digest);
+    }
+    return checked.get(location) === String(file.hash).toLowerCase();
+}
+
+// Removes stored bytes once no record sharing them is live and every expired one
+// has an intact archive copy. Run only on committed state: a rolled-back expiry
+// must still find its file.
+function releaseExpiredBytes() {
+    const stored = new Map();
+    for (const file of Object.values(DB.files)) {
+        if (!stored.has(file.path)) stored.set(file.path, []);
+        stored.get(file.path).push(file);
+    }
+    const checked = new Map();
+    for (const [location, records] of stored) {
+        if (records.some(file => !file.expired && !file.missing) || !records.some(file => file.expired) || !fs.existsSync(location)) continue;
+        if (!records.every(file => !file.expired || intactArchive(file, checked))) continue;
+        try {
+            safePath(DATA_DIR, path.relative(DATA_DIR, location));
+            fs.rmSync(location, { force: true });
+        } catch { console.error('[FILES] Expired file removal failed; will retry'); }
+    }
+}
+
 function expireCompletedFiles(now = Date.now()) {
+    const checked = new Map();
     for (const file of Object.values(DB.files)) {
         if (file.expired || now - file.createdAt < FILE_RETENTION_MS || DOWNLOADS_IN_PROGRESS.has(file.id)) continue;
+        // Identical content already archived: share that copy instead of storing another.
+        const twin = Object.values(DB.files).find(other => other.expired && sameContent(other, file.hash, file.size) && intactArchive(other, checked));
+        if (twin) {
+            file.expiresAt = file.createdAt + FILE_RETENTION_MS;
+            file.expired = true;
+            if (twin.archivePath) file.archivePath = twin.archivePath;
+            else file.archiveSource = twin.archiveSource;
+            continue;
+        }
         const destination = path.join(STAGING_DIR, 'files', `${file.id}-${path.basename(file.originalName)}`);
         fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
         let moved = false;
@@ -439,16 +493,19 @@ async function runArchiveJobs(now = Date.now(), force = false) {
             // Inputs are removed only after bundle creation, tar validation, and checksumming succeeded.
             for (const input of bucket.inputs) {
                 if (input.source && input.name.startsWith('files/')) {
-                    const fileId = path.basename(input.name).split('-')[0];
-                    const file = DB.files[fileId];
-                    if (file?.expired) {
+                    // Records with identical content share this staged copy.
+                    const sharing = Object.values(DB.files).filter(file => file.expired && file.archiveSource === input.path);
+                    const named = DB.files[path.basename(input.name).split('-')[0]];
+                    if (named?.expired || sharing.length) {
                         const permanent = path.join(FILE_ARCHIVE_DIR, path.basename(input.path));
                         fs.mkdirSync(FILE_ARCHIVE_DIR, { recursive: true, mode: 0o700 });
                         if (!fs.existsSync(permanent)) { fs.copyFileSync(input.path, permanent); syncFile(permanent); syncFile(FILE_ARCHIVE_DIR); }
                         const metaPath = `${input.path}.json`;
                         if (fs.existsSync(metaPath)) { fs.copyFileSync(metaPath, `${permanent}.json`); syncFile(`${permanent}.json`); }
-                        file.archivePath = permanent;
-                        delete file.archiveSource;
+                        for (const file of new Set([...sharing, ...(named?.expired ? [named] : [])])) {
+                            file.archivePath = permanent;
+                            delete file.archiveSource;
+                        }
                     }
                 } else if (input.name.startsWith('accounts/')) {
                     // Account archive JSON is retained as the restore source; it contains only data
@@ -492,6 +549,7 @@ async function runLifecycle(now = Date.now()) {
         purgeInactiveUsers(now);
         expireCompletedFiles(now);
     });
+    await gate.exclusive(releaseExpiredBytes);
     await gate.run(async () => {
         try { await runArchiveJobs(now); } catch { console.error('[ARCHIVE] Scheduled archive failed; will retry'); }
     });
@@ -1361,13 +1419,6 @@ app.post('/api/upload/init', (req, res) => {
         return res.status(429).json({ error: 'Upload quota reached; complete or retry later' });
     }
 
-    // De-duplication check
-    const existingFile = Object.values(DB.files).find(f => !f.missing && !f.expired && f.hash === hash && f.size === size);
-    if (existingFile && userCanAccessFile(userId, existingFile.id)) {
-        console.log('[UPLOAD] Deduplication match');
-        return res.json({ fileId: existingFile.id, exists: true });
-    }
-
     const uploadId = generateId('upload');
     const tempDir = path.join(TEMP_DIR, uploadId);
 
@@ -1386,11 +1437,53 @@ app.post('/api/upload/init', (req, res) => {
         chunksWriting: new Set(),
         completing: false,
         createdAt: Date.now(),
-        lastActivityAt: Date.now()
+        lastActivityAt: Date.now(),
+        // Offered whether or not the content is stored, so a hash alone learns nothing from it.
+        challenge: { nonce: crypto.randomBytes(32).toString('hex'), expiresAt: Date.now() + UPLOAD_PROOF_TTL_MS }
     };
 
     console.log('[UPLOAD] Initialized');
-    res.json({ uploadId, exists: false });
+    const { nonce, expiresAt } = DB.uploads[uploadId].challenge;
+    res.json({ uploadId, exists: false, proof: { nonce, expiresAt } });
+});
+
+function addFileRecord(fileId, session, storedPath) {
+    const now = Date.now();
+    DB.files[fileId] = {
+        id: fileId, hash: session.hash, originalName: session.originalName,
+        size: session.totalSize, mimeType: session.mimeType, path: storedPath,
+        createdBy: session.userId, createdAt: now, expiresAt: now + FILE_RETENTION_MS
+    };
+}
+
+// Instant upload: the caller proves it holds the whole file by hashing our nonce
+// with it, and gets its own record over the stored bytes. One try per upload;
+// anything else leaves the upload open for ordinary chunks. The limit bounds how
+// often an account can make the server hash a stored file.
+const proofLimit = createRateLimiter({ windowMs: 10 * 60_000, limit: 30, classify: req => ({ key: `proof:${req.userId}`, limit: 30 }) });
+app.post('/api/upload/proof', proofLimit, (req, res) => {
+    const { uploadId, proof } = req.body || {};
+    const session = DB.uploads[uploadId];
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    if (session.userId !== req.userId) return res.status(403).json({ error: 'Upload access denied' });
+    if (session.completing) return res.status(409).json({ error: 'Upload is already completing' });
+    const challenge = session.challenge;
+    delete session.challenge;
+    const refuse = () => res.status(409).json({ error: 'Instant upload unavailable; upload the file' });
+    if (!challenge || Date.now() >= challenge.expiresAt || typeof proof !== 'string' || !/^[a-f0-9]{64}$/i.test(proof)) return refuse();
+    const stored = Object.values(DB.files).find(file => !file.missing && !file.expired && Date.now() < file.expiresAt &&
+        sameContent(file, session.hash, session.totalSize) && storedBytesPresent(file));
+    if (!stored) return refuse();
+    let expected;
+    try { expected = crypto.createHash('sha256').update(challenge.nonce).update(fs.readFileSync(stored.path)).digest(); }
+    catch { return refuse(); }
+    if (!crypto.timingSafeEqual(expected, Buffer.from(proof, 'hex'))) return refuse();
+
+    const fileId = generateId('file');
+    addFileRecord(fileId, session, stored.path);
+    gate.defer(() => { try { fs.rmSync(session.tempDir, { recursive: true, force: true }); } catch {} });
+    delete DB.uploads[uploadId];
+    res.json({ fileId, success: true });
 });
 
 // 2. Chunk Upload
@@ -1500,13 +1593,14 @@ app.post('/api/upload/complete', async (req, res) => {
         if (totalBytes !== session.totalSize || digest.digest('hex') !== session.hash.toLowerCase()) {
             throw new Error('Upload size or checksum mismatch');
         }
-        fs.writeFileSync(finalPath, Buffer.concat(chunks, totalBytes), { flag: 'wx', mode: 0o600 });
-        syncFile(finalPath); syncFile(UPLOAD_DIR);
-        DB.files[fileId] = {
-            id: fileId, hash: session.hash, originalName: session.originalName,
-            size: totalBytes, mimeType: session.mimeType, path: finalPath,
-            createdBy: session.userId, createdAt: Date.now(), expiresAt: Date.now() + FILE_RETENTION_MS
-        };
+        // Store identical content once, after checking the stored copy is intact.
+        const stored = Object.values(DB.files).find(file => sameContent(file, session.hash, totalBytes) &&
+            storedBytesPresent(file) && sha256File(file.path) === session.hash.toLowerCase());
+        if (!stored) {
+            fs.writeFileSync(finalPath, Buffer.concat(chunks, totalBytes), { flag: 'wx', mode: 0o600 });
+            syncFile(finalPath); syncFile(UPLOAD_DIR);
+        }
+        addFileRecord(fileId, session, stored ? stored.path : finalPath);
         gate.defer(() => { try { fs.rmSync(session.tempDir, { recursive: true, force: true }); } catch {} });
         delete DB.uploads[uploadId];
         res.json({ fileId, success: true });

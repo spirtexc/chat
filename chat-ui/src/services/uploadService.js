@@ -1,37 +1,63 @@
-import { authService } from './auth';
+import { authService } from './auth.js';
 
 const CHUNK_SIZE = 1024 * 1024; // 1MB chunks
 
-async function calculateHash(file) {
-    const buffer = await file.arrayBuffer();
+async function sha256Hex(buffer) {
     const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
     const hashArray = Array.from(new Uint8Array(hashBuffer));
     return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function initUpload(file, hash) {
+    const res = await fetch('/api/upload/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authService.getAuthHeaders() },
+        body: JSON.stringify({ filename: file.name, size: file.size, mime: file.type, hash })
+    });
+    if (!res.ok) throw new Error("Failed to init upload");
+    return res.json();
+}
+
+// Instant upload: proves we hold the file so the server can skip the transfer.
+// Returns the new file ID, or null when the file has to be sent; `lost` means
+// the upload session can no longer be relied on.
+async function tryProof(uploadId, nonce, buffer) {
+    try {
+        const prefix = new TextEncoder().encode(nonce);
+        const data = new Uint8Array(prefix.length + buffer.byteLength);
+        data.set(prefix);
+        data.set(new Uint8Array(buffer), prefix.length);
+        const res = await fetch('/api/upload/proof', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authService.getAuthHeaders() },
+            body: JSON.stringify({ uploadId, proof: await sha256Hex(data) })
+        });
+        if (res.ok) return { fileId: (await res.json()).fileId };
+        // Refused or rate limited: the same session still accepts chunks.
+        return { fileId: null, lost: res.status !== 409 && res.status !== 429 };
+    } catch {
+        return { fileId: null, lost: true };
+    }
 }
 
 export const uploadService = {
     uploadFile: async (file, userId, onProgress) => {
         try {
             // 1. Calculate Hash
-            const hash = await calculateHash(file);
+            const buffer = await file.arrayBuffer();
+            const hash = await sha256Hex(buffer);
 
             // 2. Init Upload
-            const initRes = await fetch('/api/upload/init', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...authService.getAuthHeaders() },
-                body: JSON.stringify({
-                    filename: file.name,
-                    size: file.size,
-                    mime: file.type,
-                    hash,
-                })
-            });
+            let { uploadId, exists, fileId, proof } = await initUpload(file, hash);
 
-            if (!initRes.ok) throw new Error("Failed to init upload");
-            const { uploadId, exists, fileId } = await initRes.json();
+            if (!exists && proof) {
+                const result = await tryProof(uploadId, proof.nonce, buffer);
+                if (result.fileId) { exists = true; fileId = result.fileId; }
+                else if (result.lost) ({ uploadId, exists, fileId } = await initUpload(file, hash));
+            }
 
+            // An older server answers init itself with the existing file.
             if (exists) {
-                console.log("[UPLOAD] File exists, skipping upload.");
                 onProgress(100);
                 return { fileId, alreadyExists: true };
             }

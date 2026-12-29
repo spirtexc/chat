@@ -226,7 +226,8 @@ test('file ownership, deduplication, attachment forwarding and group/public acce
         assert.equal((await send(sb, b, 'public', 'public', 'steal', fileId)).ok, false);
         const dedup = await (await request(base, '/api/upload/init', 'POST', b, metadata)).json();
         assert.equal(dedup.exists, false); assert.equal(dedup.fileId, undefined);
-        assert.equal((await (await request(base, '/api/upload/init', 'POST', a, metadata)).json()).fileId, fileId);
+        assert.equal((await (await request(base, '/api/upload/init', 'POST', a, metadata)).json()).fileId, undefined,
+            'even the owner must prove possession');
         const group = await (await request(base, '/api/groups', 'POST', a, { name: 'files' })).json();
         assert.equal((await request(base, '/api/groups/' + group.id + '/members', 'POST', a, { inputId: b.username })).status, 200);
         assert.equal((await send(sa, a, group.id, 'group', 'group attachment', fileId)).ok, true);

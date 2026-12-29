@@ -39,10 +39,11 @@ function validateDatabases(root,context={}) {
     try {
         const state = { uploads: {}, sessions: {}, adminSessions: {} }; check.load(state);
         for (const schema of ['main','chat']) if (check.db.pragma(`${schema}.foreign_key_check`).length) throw new Error('Database foreign key check failed');
+        const digests = new Map(); // Records may share bytes; hash each file once.
         for (const file of Object.values(state.files)) {
             const location = file.expired ? (file.archivePath || file.archiveSource || file.path) : file.path;
             if (!file.missing && (!location || !fs.existsSync(location))) throw new Error('Snapshot misses referenced attachment bytes');
-            if (!file.missing && (fs.statSync(location).size !== file.size || digest(location) !== file.hash.toLowerCase())) throw new Error('Attachment checksum mismatch');
+            if (!file.missing && (fs.statSync(location).size !== file.size || (digests.get(location) || digests.set(location,digest(location)).get(location)) !== file.hash.toLowerCase())) throw new Error('Attachment checksum mismatch');
         }
         return state;
     } finally { check.close(); }
