@@ -123,7 +123,7 @@ test('rename keeps identity and data, refuses taken names and needs the password
     const rename = (username, currentPassword = PASSWORD, token = a.token) =>
         app.call('/api/profile/username', { token, body: { username, currentPassword } });
     assert.equal((await rename('new_alice', 'wrong-password')).status, 403);
-    assert.equal((await rename('new_alice', undefined)).status, 403);
+    assert.equal((await rename('new_alice', '')).status, 403);
     assert.equal((await app.call('/api/profile', { token: a.token })).status, 200, 'a wrong password does not sign out');
     for (const name of ['ab', 'has space', 'x'.repeat(33), '中文名字']) assert.equal((await rename(name)).status, 400, name);
     for (const name of ['ren_bob', 'REN_BOB', 'gone_carl', 'Gone_Carl', 'profile_admin']) assert.equal((await rename(name)).status, 409, name);

@@ -34,7 +34,7 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
             upstream.on('error',close);upstream.on('close',()=>connection.end());
             await new Promise((resolve,reject)=>{
                 upstream.once('ready',resolve);upstream.once('error',reject);
-                upstream.connect({host:'127.0.0.1',port:config.upstreamPort,username:user.username,password:user.upstreamPassword,
+                upstream.connect({host:'127.0.0.1',port:config.upstreamPort,username:user.username||context.username,password:user.upstreamPassword,
                     readyTimeout:1500,hostVerifier:key=>key.equals(Buffer.from(config.upstreamKey,'base64'))});
             });
             upstream.setNoDelay(true);authenticated=true;context.accept();
