@@ -6,9 +6,9 @@ Updated: 2026-12-29. Sections after "Current state" are **historical** (October)
 
 - Since 2026-12-30 the site runs on a public server behind nginx with HTTPS, not on the Pi; administration is reachable only over the tailnet. See [public server setup](deploy/vm/README.md). The Pi keeps the pre-move data and pulls a daily backup.
 - Development happens on branch `chat-admin`; GitHub pull request #4 into `ChatFile` is open.
-- SFTP is **not activated**; see [the conditions](docs/SFTP.md#re-review-before-activation-2026-12-29).
+- SFTP runs on the public server, private network only ([setup](deploy/vm/README.md#sftp)); a real sign-in has not been tried.
 - ClamAV is installed on the Pi only; the public server has none and uploads are not scanned. See [ClamAV](docs/OPERATIONS.md#clamav).
-- Daily backups are pulled to the Pi; restoring one has not been rehearsed.
+- The Pi pulls a backup daily. Admin backups are not configured yet (destination and count unset); restoring has not been rehearsed.
 
 ## What this is
 

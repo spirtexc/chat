@@ -1,6 +1,6 @@
 # Per-user SFTP (local implementation; not activated)
 
-Status 2026-12-29: the website side (requests and approval) is deployed; the SFTP service is not running. The real-protocol test with SFTPGo 2.7.6 passed ([verification](SFTP_VERIFICATION.md#access-on-request-2026-12-29)).
+Status 2026-12-30: running on the public server, reachable over the private network only ([setup](../deploy/vm/README.md#sftp)); the 41 SFTP tests passed there with SFTPGo 2.7.6. Sign-in with a real account has not been tried yet. Older statements below that it is not activated are historical. The real-protocol test with SFTPGo 2.7.6 passed ([verification](SFTP_VERIFICATION.md#access-on-request-2026-12-29)).
 
 The optional integration uses [SFTPGo Community 2.7.6](https://github.com/drakkan/sftpgo/releases/tag/v2.7.6) as its filesystem/quota engine and MIT-licensed [ssh2 1.17.0](https://github.com/mscdex/ssh2/tree/v1.17.0) for an SSH/SFTP activity gateway. SFTPGo's AGPL-3.0-only license and notices apply to that separately operated service. No SFTPGo binary is added to the repository; the backend now pins the `ssh2` dependency. The custom gateway mediates bounded raw SFTP packets; it does not implement filesystem operations.
 

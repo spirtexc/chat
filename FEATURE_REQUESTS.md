@@ -4,6 +4,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### SFTP on the public server, backups by the admin rule
+
+Status: **Needs your verification**
+
+- SFTP over the private network only, on port 2022.
+- One backup copy on the server and one on the Pi, following Admin > Storage & maintenance.
+
+To verify: sign in with an approved account and upload a file; in Storage & maintenance choose the destination and count, then check that a backup appears.
+
 ### Move the chat to a public server
 
 - **Status:** Needs your verification.

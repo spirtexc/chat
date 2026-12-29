@@ -6,6 +6,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 Since 2026-12-30 the site runs on a public HTTPS server (administration stays private) with daily pulled backups. Setup: [deploy/vm](deploy/vm/README.md).
 
+- SFTP is on for approved accounts, over the private network only, with its own account and a 10 GB space. Admin backups now work on the public server, and the second copy follows the count set in Storage & maintenance.
+
 - Security fix (high): after a failed request had been rolled back, a made-up token could pass the administrator check; only the token a sign-in returned works now. Files with Chinese and other non-Latin-1 names can be downloaded, and malformed inputs are refused instead of causing a server error. Needs a restart, which signs everyone out. Running on the Pi since 2026-12-30. Commit: `587d1eb`. See [security status](docs/SECURITY.md#fixed-sign-in-bypass-after-a-rolled-back-transaction).
 
 Everything under Unreleased up to `5483aab` is running on the Pi (updated 2026-12-30; not a release). "Needs ... rebuild/restart" notes on them are already done. SFTP itself is not activated.

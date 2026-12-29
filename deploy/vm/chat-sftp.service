@@ -1,0 +1,27 @@
+[Unit]
+Description=Chat SFTP supervisor (gateway and SFTPGo)
+After=network-online.target tailscaled.service chat.service
+Wants=network-online.target chat.service
+RequiresMountsFor=/srv/chat-sftp
+
+[Service]
+User=chat-sftp
+Group=chat-sftp
+EnvironmentFile=/etc/chat/sftp.env
+WorkingDirectory=/srv/chat-sftp
+# systemd has stopped every process of the previous run, so a leftover lock is stale.
+ExecStartPre=/bin/rm -rf /srv/chat-sftp/root/.supervisor-lock
+ExecStart=/opt/node/bin/node /opt/chat/scripts/sftp-supervisor.js
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/srv/chat-sftp
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target
