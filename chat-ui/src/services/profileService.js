@@ -18,5 +18,7 @@ export const profileService = {
   setPassword: (currentPassword, newPassword) => call('/api/profile/password', { json: { currentPassword, newPassword } }),
   setAvatar: image => call('/api/profile/avatar', { body: image, headers: { 'Content-Type': 'application/octet-stream' } }),
   removeAvatar: () => call('/api/profile/avatar/remove', { method: 'POST' }),
+  getSftp: () => call('/api/profile/sftp'),
+  requestSftp: () => call('/api/profile/sftp/request', { method: 'POST' }),
   deleteAccount: fallback => call('/api/account', { method: 'DELETE' }, fallback),
 };

@@ -86,7 +86,7 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
         server=run('server.js',__dirname);await eventually(()=>call('/healthz'));
         const admin=(await call('/api/admin/login',{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD})).data.token;
         const users={};
-        for(const username of ['alice','bob']){const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;users[username]=(await call('/api/login',{username,password:'sftp-pass-123',inviteCode:invite})).data;assert(users[username].userId);assert.equal((await call(`/api/admin/users/${users[username].userId}/policy`,{quotaBytes:username==='alice'?64:5_000_000_000,neverExpires:true},admin)).status,200);}
+        for(const username of ['alice','bob']){const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;users[username]=(await call('/api/login',{username,password:'sftp-pass-123',inviteCode:invite})).data;assert(users[username].userId);assert.equal((await call(`/api/admin/users/${users[username].userId}/sftp`,{access:'approved'},admin)).status,200);assert.equal((await call(`/api/admin/users/${users[username].userId}/policy`,{quotaBytes:username==='alice'?64:5_000_000_000,neverExpires:true},admin)).status,200);}
         assert.equal((await call('/api/admin/users',null,users.alice.token)).status,401);
         assert.equal((await call(`/api/admin/users/${users.alice.userId}/policy`,{quotaBytes:0,neverExpires:true},admin)).status,400);
         supervisor=run('../scripts/sftp-supervisor.js',__dirname);
@@ -122,6 +122,7 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
             const username=paused?'boundarypause':'boundarydisconnect';
             const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;
             const user=(await call('/api/login',{username,password:'sftp-pass-123',inviteCode:invite})).data;
+            assert.equal((await call(`/api/admin/users/${user.userId}/sftp`,{access:'approved'},admin)).status,200);
             const active=await eventually(()=>connect(username));
             await upload(active.ftp,'keep-private',Buffer.from('acknowledged bytes'));
             const previous=(await call('/api/admin/users',null,admin)).data.users.find(row=>row.username===username).expiresAt;
@@ -154,11 +155,40 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
         }
         const bobAfterControl=await eventually(()=>connect('bob'));
         assert.equal((await op(bobAfterControl.ftp,'stat','bob-private')).size,10);
+        await t.test('turning access off refuses sign-in and keeps the files; approval shows them again',async()=>{
+            const access=async value=>assert.equal((await call(`/api/admin/users/${users.bob.userId}/sftp`,{access:value},admin)).status,200);
+            const bobHomes=()=>fs.readdirSync(path.join(root,'homes')).filter(name=>name.startsWith(users.bob.userId+'_'));
+            const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;
+            const carol=(await call('/api/login',{username:'carol',password:'sftp-pass-123',inviteCode:invite})).data;
+            await sleep(1200);
+            await assert.rejects(connect('carol'));
+            assert.equal(fs.readdirSync(path.join(root,'homes')).some(name=>name.startsWith(carol.userId+'_')),false,'no home before approval');
+            const [home]=bobHomes();
+            // Real usage as SFTPGo tracks it, as the profile panel receives it.
+            const own=async user=>(await call('/api/profile/sftp',null,user.token)).data;
+            await access('approved');
+            await eventually(async()=>{const info=await own(users.bob);assert.equal(info.usedBytes,10);assert.equal(info.remainingBytes,info.quotaBytes-10);});
+            assert.equal((await call(`/api/admin/users/${carol.userId}/sftp`,{access:'approved'},admin)).status,200);
+            await eventually(async()=>assert.equal((await own(carol)).usedBytes,0));
+            const closed=new Promise(resolve=>bobAfterControl.client.once('close',resolve));
+            await access('off');
+            // SFTPGo disconnects the idle session when the supervisor disables the account.
+            await Promise.race([closed,sleep(5000).then(()=>assert.fail('the open connection stayed'))]);
+            await assert.rejects(connect('bob'));
+            await sleep(2000);
+            assert.deepEqual(bobHomes(),[home]);
+            assert.equal(fs.readFileSync(path.join(root,'homes',home,'bob-private'),'utf8'),'bob-secret');
+            await access('approved');
+            const back=await eventually(()=>connect('bob'));
+            assert.equal((await op(back.ftp,'readFile','bob-private')).toString(),'bob-secret');
+            assert.deepEqual(bobHomes(),[home]);
+        });
+        const bobAgain=await eventually(()=>connect('bob'));
         // Linux parent-death SIGKILL closes even an abruptly killed supervisor's child.
         const ownedPid=Number(fs.readFileSync(`/proc/${supervisor.pid}/task/${supervisor.pid}/children`,'utf8').trim().split(' ')[0]);assert(ownedPid>0);
         supervisor.kill('SIGKILL');await new Promise(resolve=>supervisor.once('exit',resolve));
         await eventually(async()=>{if(fs.existsSync(`/proc/${ownedPid}/stat`))assert.equal(fs.readFileSync(`/proc/${ownedPid}/stat`,'utf8').split(' ')[2],'Z');});
-        await assert.rejects(op(bobAfterControl.ftp,'stat','bob-private'));
+        await assert.rejects(op(bobAgain.ftp,'stat','bob-private'));
         // Deliberate isolated recovery only after verifying the owned child is dead.
         fs.rmSync(path.join(root,'.supervisor-lock'),{recursive:true});supervisor=run('../scripts/sftp-supervisor.js',__dirname);
         await eventually(async()=>assert((await call('/api/admin/users',null,admin)).data.sftp.available));

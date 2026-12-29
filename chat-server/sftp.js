@@ -68,8 +68,13 @@ function redeem(user, value, now = Date.now()) {
     return !!entry && entry.until>now && entry.userId===user.userId && entry.space===space(user);
 }
 function space(user) { if (!/^user_[0-9]+_[a-f0-9]{16}$/.test(user.userId || '') || (user.sftpSpaceId && !/^[a-f0-9]{32}$/.test(user.sftpSpaceId))) throw new Error('Invalid SFTP account identity'); if (!user.sftpSpaceId) user.sftpSpaceId = crypto.randomBytes(16).toString('hex'); return `${user.userId}_${user.sftpSpaceId}`; }
+// SFTP is opened per account by the administrator. No field means 'none'.
+const STATES = ['requested', 'approved', 'declined'];
+const accessState = user => STATES.includes(user.sftpAccess) ? user.sftpAccess : 'none';
+const approved = user => user.sftpAccess === 'approved';
+const validQuota = value => Number.isSafeInteger(value) && value >= 1 && value <= MAX_QUOTA;
 function validatePolicy(body) {
-    if (!body || typeof body.neverExpires !== 'boolean' || !Number.isSafeInteger(body.quotaBytes) || body.quotaBytes < 1 || body.quotaBytes > MAX_QUOTA) throw new Error('Provide neverExpires and an integer quotaBytes between 1 and 1000000000000000');
+    if (!body || typeof body.neverExpires !== 'boolean' || !validQuota(body.quotaBytes)) throw new Error('Provide neverExpires and an integer quotaBytes between 1 and 1000000000000000');
     return { neverExpires: body.neverExpires, sftpQuotaBytes: body.quotaBytes };
 }
 function readConfig(env = process.env, dataDir) {
@@ -96,4 +101,4 @@ function descriptor(user, root, inactivity) {
         permissions:{'/':['list','download','upload','overwrite','delete','rename','create_dirs']},
         filters:{denied_login_methods:['publickey','keyboard-interactive','publickey+password','publickey+keyboard-interactive'], denied_protocols:['FTP','DAV','HTTP'], user_type:''}, filesystem:{provider:0}};
 }
-module.exports = {openActivity, loginName, begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};
+module.exports = {openActivity, loginName, begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, accessState, approved, validQuota, validatePolicy, readConfig, authorized, descriptor};

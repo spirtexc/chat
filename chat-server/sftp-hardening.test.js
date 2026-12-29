@@ -36,9 +36,12 @@ async function stack(t, {seed} = {}) {
     s.startWeb = async extra => {s.web=run('server.js',extra);await eventually(()=>s.call('/healthz'),60000);};
     s.stopWeb = async () => {await stop(s.web);s.web=null;};
     s.login = async () => {s.admin=(await s.call('/api/admin/login',{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD})).data.token;};
-    s.account = async username => {
+    s.access = async (user,access,quotaBytes) => assert.equal((await s.call(`/api/admin/users/${user.userId}/sftp`,{access,quotaBytes},s.admin)).status,200);
+    s.account = async (username,{approve=true}={}) => {
         const invite=(await s.call('/api/admin/invites',{count:1},s.admin)).data.invites[0].code;
-        const result=(await s.call('/api/login',{username,password:PASSWORD,inviteCode:invite})).data;assert(result.token);return result;
+        const result=(await s.call('/api/login',{username,password:PASSWORD,inviteCode:invite})).data;assert(result.token);
+        if(approve)await s.access(result,'approved');
+        return result;
     };
     s.available = async () => (await s.call('/api/admin/users',null,s.admin)).data.sftp.available;
     s.connect = (username,options={}) => new Promise((resolve,reject)=>{
@@ -169,4 +172,50 @@ test('wrong or empty website data never deletes personal files; account deletion
     assert.equal(response.status,200);
     await eventually(()=>assert.equal(s.homes(bob).length,0));
     assert.equal(s.homes(alice).length,1);
+});
+
+test('SFTP opens only on approval; turning it off closes sessions and keeps the files',{skip,timeout:180000},async t=>{
+    const s=await stack(t), alice=await s.account('alice',{approve:false}), bob=await s.account('bobby',{approve:false});
+    // Refused sign-ins count against the address, so each refusal comes from its own.
+    let address=1;
+    const refused=async username=>assert.rejects(s.connect(username,{localAddress:`127.0.0.${++address}`}));
+    await sleep(1500);
+    await refused('alice');
+    assert.deepEqual(fs.readdirSync(path.join(s.root,'homes')),[],'no personal home before approval');
+    await s.access(alice,'approved');await s.access(bob,'approved');
+    const own=async()=>(await s.call('/api/profile/sftp',null,alice.token)).data;
+    // Never signed in: the supervisor sees no home directory, so all of it is free.
+    await eventually(async()=>assert.equal((await own()).remainingBytes,5_000_000_000));
+    const sessions=[await s.first('alice'),await s.first('bobby')];
+    for(const {ftp} of sessions) await s.put(ftp,'keep',Buffer.from('private bytes'));
+    const homes=[s.homes(alice),s.homes(bob)];
+    assert.deepEqual(homes.map(list=>list.length),[1,1]);
+    // Idle connections are closed by the supervisor. Turning every home off at once
+    // is neither a removal nor a mass revocation to hold.
+    const closed=sessions.map(({client})=>new Promise(resolve=>client.once('close',resolve)));
+    await s.access(alice,'off');await s.access(bob,'off');
+    await Promise.all(closed);
+    await refused('alice');await refused('bobby');
+    const kept=async()=>{
+        await sleep(2000);
+        assert.deepEqual([s.homes(alice),s.homes(bob)],homes);
+        for(const [home] of homes) assert.equal(fs.readFileSync(path.join(home,'keep'),'utf8'),'private bytes');
+        assert.doesNotMatch(s.logs,/Holding/);
+    };
+    await kept();
+    // Still so after the website and the supervisor restart.
+    await s.stopWeb();await s.startWeb();await s.login();
+    await eventually(async()=>assert(await s.available()));
+    await kept();
+    await refused('alice');
+    await s.access(alice,'approved');
+    const again=await s.first('alice');
+    assert.equal((await s.op(again.ftp,'stat','keep')).size,13);
+    assert.deepEqual(s.homes(alice),homes[0]);
+    // Deleting an account still purges its files, with access on or off.
+    const token=(await s.call('/api/login',{username:'bobby',password:PASSWORD})).data.token;
+    const response=await fetch(`${s.origin}/api/account`,{method:'DELETE',headers:{Authorization:`Bearer ${token}`}});
+    assert.equal(response.status,200);
+    await eventually(()=>assert.equal(s.homes(bob).length,0));
+    assert.deepEqual(s.homes(alice),homes[0]);
 });

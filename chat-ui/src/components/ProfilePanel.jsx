@@ -3,6 +3,7 @@ import { profileService } from '../services/profileService';
 import { LANGUAGES, getLanguage, setLanguage, useT } from '../utils/i18n';
 import { Avatar } from './Avatar';
 import { prepareAvatar } from '../utils/avatarImage';
+import { sftpLines } from '../utils/profile';
 import './ProfilePanel.css';
 
 // One form with its own busy state and result line.
@@ -36,6 +37,42 @@ function Section({ title, hint, submit, button, disabled, danger, onSubmit, chil
 const Field = ({ label, value, onChange, ...input }) => (
   <label>{label}<input {...input} value={value} onChange={event => onChange(event.target.value)} /></label>
 );
+
+// Loaded when the panel opens; Refresh reads the current decision and usage again.
+function SftpSection() {
+  const t = useT();
+  const [info, setInfo] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const run = async action => {
+    setBusy(true);
+    setError('');
+    try { setInfo(await action()); }
+    catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => {
+    let open = true;
+    profileService.getSftp().then(value => { if (open) setInfo(value); }, failure => { if (open) setError(failure.message); });
+    return () => { open = false; };
+  }, []);
+  const canAsk = info && (info.state === 'none' || info.state === 'declined');
+  return (
+    <section className="profile-section">
+      <h3>{t('sftpTitle')}</h3>
+      <p className="profile-hint">{t('sftpHint')}</p>
+      <div role="status">
+        {!info && !error && <p className="profile-hint">{t('loading')}</p>}
+        {info && sftpLines(info).map(([key, values]) => <p key={key} className="profile-hint">{t(key, values)}</p>)}
+      </div>
+      {error && <p className="profile-error" role="alert">{error}</p>}
+      <div className="profile-row">
+        {canAsk && <button type="button" disabled={busy} onClick={() => run(profileService.requestSftp)}>{t(info.state === 'declined' ? 'sftpRequestAgain' : 'sftpRequest')}</button>}
+        <button type="button" className="profile-secondary" disabled={busy} onClick={() => run(profileService.getSftp)}>{t('sftpRefresh')}</button>
+      </div>
+    </section>
+  );
+}
 
 export default function ProfilePanel({ userId, profile, onSaved, onInvite, onDeleted, onClose }) {
   const t = useT();
@@ -133,6 +170,8 @@ export default function ProfilePanel({ userId, profile, onSaved, onInvite, onDel
         <Field label={t('newPassword')} value={passwords.next} onChange={next => setPasswords(value => ({ ...value, next }))} type="password" autoComplete="new-password" maxLength={128} />
         <Field label={t('confirmPassword')} value={passwords.repeat} onChange={repeat => setPasswords(value => ({ ...value, repeat }))} type="password" autoComplete="new-password" maxLength={128} />
       </Section>
+
+      <SftpSection />
 
       <section className="profile-section">
         <h3>{t('invite')}</h3>

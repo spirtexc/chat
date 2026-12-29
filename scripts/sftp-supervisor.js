@@ -203,14 +203,19 @@ async function main() {
                 for(let offset=0;;offset+=500){const batch=await api(`/users?limit=500&offset=${offset}`);serviceUsers.push(...batch);if(batch.length<500)break;}
                 const usage=Object.fromEntries(serviceUsers.map(user=>[user.username,user.used_quota_size]));
                 const managed=Object.keys(registry.entries).filter(id=>!registry.entries[id].revoked);
-                const result=await inventory({connections,usage,revoked:registry.revoked(),managed,serviceUp:true,error:null});
+                // No home directory yet means nothing is stored there.
+                const empty=managed.filter(id=>!fs.existsSync(registry.home(id)));
+                const result=await inventory({connections,usage,revoked:registry.revoked(),managed,empty,serviceUp:true,error:null});
                 await purgeDue(serviceUsers);
                 for(const user of result.users){
                     const existing=serviceUsers.find(item=>item.username===user.username);
+                    // An older website sends no 'enabled'; it opens SFTP to every account.
+                    const status=user.enabled===false?0:1;
                     if(existing && existing.home_dir!==registry.home(user.space)) {
                         await api(`/users/${encodeURIComponent(user.username)}`,{method:'DELETE'});
-                    } else if(existing && (existing.quota_size!==user.quotaBytes || existing.status!==1)) {
-                        await api(`/users/${encodeURIComponent(user.username)}?disconnect=1`,{method:'PUT',body:JSON.stringify({...existing,status:1,quota_size:user.quotaBytes})});
+                    } else if(existing && (existing.quota_size!==user.quotaBytes || existing.status!==status)) {
+                        // Turning access off disables the SFTPGo account and drops its sessions; files stay.
+                        await api(`/users/${encodeURIComponent(user.username)}?disconnect=1`,{method:'PUT',body:JSON.stringify({...existing,status,quota_size:user.quotaBytes})});
                     }
                 }
                 lastHealthy=Date.now(); renewLease(); failedStarts=0;

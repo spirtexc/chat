@@ -104,7 +104,7 @@ function authorizeStream(value, fileId) {
 
 app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300, classify: sessionBudget }));
 const loginFailures = createFailureGuard({ windowMs: 15 * 60_000, limit: 30 });
-const ordinaryJSON = express.json({limit:'32kb'}), controlJSON = express.json({limit:'1mb'});
+const ordinaryJSON = express.json({limit:'32kb'}), controlJSON = express.json({limit:'2mb'});
 // Read before the storage gate so a slow upload does not hold the writer lock.
 const avatarBody = express.raw({type: () => true, limit: profile.AVATAR_MAX_BYTES});
 app.use((req,res,next) => {
@@ -198,7 +198,7 @@ const { DurabilityGate } = require('./durability-gate');
 const sftp = require('./sftp');
 const sftpConfig = sftp.readConfig(process.env, DATA_DIR);
 const sftpAuthFailures = new Map();
-const sftpHealth = { at: 0, serviceUp: false, error: null, usage: {}, revoked: new Set(), managed: new Set() };
+const sftpHealth = { at: 0, serviceUp: false, error: null, usage: {}, revoked: new Set(), managed: new Set(), empty: new Set() };
 const storage = new Storage(DATA_DIR);
 storage.load(DB);
 // SFTP activity has its own small database, so a successful SFTP request never
@@ -572,24 +572,28 @@ maintenanceTimer.unref?.();
 // gate is used just when an account itself must change (expiry, a new space).
 const spaceOf = user => user.sftpSpaceId ? sftp.space(user) : null;
 let sftpInventory = [];
-async function sftpTick({connections = [], usage = {}, revoked = [], managed = [], serviceUp = false, error = null}) {
-    if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
+async function sftpTick({connections = [], usage = {}, revoked = [], managed = [], empty = [], serviceUp = false, error = null}) {
+    if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || !Array.isArray(empty) || empty.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
     const gone = new Set(revoked);
     // REST connection snapshots are usage/health only, never activity authority.
+    // Only an approved account is given a space, or a new one after a purge.
+    const needsSpace = user => sftp.approved(user) && (!user.sftpSpaceId || gone.has(spaceOf(user)));
     const stale = now => Object.values(DB.users).some(user => !user.deletedAt &&
-        (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || !user.sftpSpaceId || gone.has(spaceOf(user))));
+        (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || needsSpace(user)));
     // An idle tick writes nothing. A busy website is never waited for.
     if (!gate.busy && stale(Date.now())) await gate.run(() => {
         const now = Date.now();
         for (const user of Object.values(DB.users)) {
             if (user.deletedAt || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)) continue;
-            if (!user.sftpSpaceId || gone.has(spaceOf(user))) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
+            if (needsSpace(user)) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
         }
         purgeInactiveUsers(now);
     });
     const now = Date.now();
+    // The supervisor purges every space missing from this list, so an account that
+    // has one stays listed when SFTP access is off; 'enabled' only closes it.
     let users = Object.values(DB.users).filter(user => user.sftpSpaceId && !sftp.expired(user,ACCOUNT_INACTIVITY_MS,now))
-        .map(user => ({userId:user.userId,space:spaceOf(user),username:sftp.loginName(user),expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA}));
+        .map(user => ({userId:user.userId,space:spaceOf(user),username:sftp.loginName(user),expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,enabled:sftp.approved(user)}));
     // A removal is irreversible, so none is reported while a change is uncommitted or still due.
     if (gate.busy || stale(now)) {
         const listed = new Set(users.map(user => user.userId));
@@ -597,16 +601,24 @@ async function sftpTick({connections = [], usage = {}, revoked = [], managed = [
     }
     sftpInventory = users;
     sftpHealth.revoked = gone;
-    Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed)});
+    Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed),empty:new Set(empty)});
     return {installation:installationId,users};
 }
 const sftpHealthy = now => sftpHealth.serviceUp && now - sftpHealth.at <= 2500 && !sftpHealth.error;
+// null means not measured right now. Zero is reported for a space that has never
+// had a home directory, which the supervisor checks on disk.
+function sftpUsage(user) {
+    if (!sftpHealthy(Date.now())) return null;
+    if (user.sftpSpaceId && sftpHealth.empty.has(spaceOf(user))) return 0;
+    const used = sftpHealth.usage[sftp.loginName(user)];
+    return Number.isSafeInteger(used) ? used : null;
+}
 function sftpControl(action, body) {
     const now = Date.now();
     if (action === 'begin' || action === 'finish') {
         const {username, space, token, success, version = 0} = body;
         const user = DB.users[username];
-        if (!user || user.deletedAt || version !== (user.authVersion || 0) || spaceOf(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
+        if (!user || user.deletedAt || !sftp.approved(user) || version !== (user.authVersion || 0) || spaceOf(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
         if (action === 'finish') {
             if (typeof token !== 'string' || typeof success !== 'boolean' || !sftp.finish(user,token,success,now)) return null;
             // Durable before the gateway may answer the client.
@@ -627,7 +639,7 @@ function sftpControl(action, body) {
     // The gateway authenticates by login name; SFTPGo calls back with the stable one.
     const user = action === 'auth'
         ? Object.values(DB.users).find(item => !item.deletedAt && sftp.loginName(item) === username) : DB.users[username];
-    if (!user || !user.sftpSpaceId || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(spaceOf(user)) || !sftpHealth.managed.has(spaceOf(user))) return null;
+    if (!user || !sftp.approved(user) || !user.sftpSpaceId || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(spaceOf(user)) || !sftpHealth.managed.has(spaceOf(user))) return null;
     if (action === 'auth') {
         if (!sftp.redeem(user,password,now)) return null;
         user.lastActivityAt=now;
@@ -792,7 +804,7 @@ app.get('/api/admin/invites/:id/code', (req, res) => {
 
 app.get('/api/admin/users', (req,res) => {
     const healthy = !!sftpConfig && sftpHealth.serviceUp && Date.now() - sftpHealth.at <= 2500 && !sftpHealth.error;
-    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:healthy && Number.isSafeInteger(sftpHealth.usage[sftp.loginName(user)]) ? sftpHealth.usage[sftp.loginName(user)] : null}))});
+    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:sftpUsage(user),sftpAccess:sftp.accessState(user),sftpRequestedAt:user.sftpRequestedAt || null}))});
 });
 app.post('/api/admin/users/:userId/policy', (req,res) => {
     const user = findActiveUserById(req.params.userId);
@@ -801,6 +813,32 @@ app.post('/api/admin/users/:userId/policy', (req,res) => {
     try { policy = sftp.validatePolicy(req.body); } catch (error) { return res.status(400).json({error:error.message}); }
     Object.assign(user,policy,{sftpPolicyChangedAt:Date.now(),sftpPolicyChangedBy:req.adminUser});
     res.json({success:true,application:'SFTP changes apply on the next healthy supervisor sweep; connected sessions are disconnected for quota/policy changes.'});
+});
+
+// Opening, resizing, declining and turning off SFTP. Turning it off keeps the
+// account's space and files; only account deletion or expiry removes them.
+app.post('/api/admin/users/:userId/sftp', (req,res) => {
+    const user = findActiveUserById(req.params.userId);
+    if (!user) return res.status(404).json({error:'Active account not found'});
+    const {access, quotaBytes} = req.body || {};
+    if (!['approved','declined','off'].includes(access) || (quotaBytes !== undefined && (access !== 'approved' || !sftp.validQuota(quotaBytes)))) {
+        return res.status(400).json({error:'Provide access approved, declined or off, with an integer quotaBytes only when approving'});
+    }
+    const state = sftp.accessState(user);
+    if (access === 'declined' && state !== 'requested') return res.status(409).json({error:'This account has no pending SFTP request'});
+    if (access === 'off' && state !== 'approved') return res.status(409).json({error:'SFTP access is not on for this account'});
+    if (access === 'approved') {
+        user.sftpAccess = 'approved';
+        user.sftpQuotaBytes = quotaBytes ?? user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA;
+    } else if (access === 'declined') user.sftpAccess = 'declined';
+    else {
+        delete user.sftpAccess;
+        // Open connections stay refused even if access is given back before the next sweep.
+        user.authVersion = (user.authVersion || 0) + 1;
+    }
+    delete user.sftpRequestedAt;
+    Object.assign(user,{sftpPolicyChangedAt:Date.now(),sftpPolicyChangedBy:req.adminUser});
+    res.json({success:true,sftpAccess:sftp.accessState(user),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA});
 });
 
 app.get('/api/admin/accounts', (req, res) => {
@@ -947,8 +985,12 @@ function restoreAccount(userId) {
     if (!entry) return { error: 'Archived account not found', status: 404 };
     const existing = DB.users[entry.user.username];
     if (existing && (!existing.deletedAt || existing.userId !== userId)) return { error: 'Username is already in use', status: 409 };
-    const user = { ...entry.user, lastActivityAt: Date.now(), sftpSpaceId: crypto.randomBytes(16).toString('hex') };
+    // The SFTP decision is restored; the old personal files were purged, so an
+    // approved account gets an empty space and any other account none.
+    const user = { ...entry.user, lastActivityAt: Date.now() };
     delete user.deletedAt;
+    if (sftp.approved(user)) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
+    else delete user.sftpSpaceId;
     if (DB.users[user.username]?.deletedAt) delete DB.users[user.username];
     claimSftpName(user);
     DB.users[user.username] = user;
@@ -1076,6 +1118,31 @@ app.post('/api/profile/avatar/remove', (req, res) => {
     removeAvatar(findUserById(req.userId));
     announceProfile(req.userId);
     res.json({ userId: req.userId, ...publicProfile(req.userId) });
+});
+
+function ownSftp(user) {
+    const state = sftp.accessState(user), approved = state === 'approved';
+    const quotaBytes = approved ? user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA : null;
+    const usedBytes = approved ? sftpUsage(user) : null;
+    // A quota may be lowered below what is already stored.
+    return { state, serviceEnabled: !!sftpConfig, quotaBytes, usedBytes,
+        remainingBytes: usedBytes === null ? null : Math.max(0, quotaBytes - usedBytes) };
+}
+const sftpRequestLimit = createRateLimiter({ windowMs: 15 * 60_000, limit: 10,
+    classify: req => ({ key: req.userId, limit: 10 }) });
+
+app.get('/api/profile/sftp', (req, res) => {
+    res.set('Cache-Control', 'no-store').json(ownSftp(findUserById(req.userId)));
+});
+
+// Asking again while pending or approved changes nothing.
+app.post('/api/profile/sftp/request', sftpRequestLimit, (req, res) => {
+    const user = findUserById(req.userId);
+    if (['none', 'declined'].includes(sftp.accessState(user))) {
+        user.sftpAccess = 'requested';
+        user.sftpRequestedAt = Date.now();
+    }
+    res.json(ownSftp(user));
 });
 
 app.get('/api/users/profiles', (req, res) => {

@@ -213,7 +213,9 @@ test('avatars are checked by content, replaced, removed and deleted with the acc
 
 test('SFTP keeps one account name through a rename and drops admissions after a password change', async t => {
     const app = await start(t);
+    const approve = async user => assert.equal((await app.call(`/api/admin/users/${user.userId}/sftp`, { token: app.admin(), body: { access: 'approved' } })).status, 200);
     const a = await app.register('ftp_alice');
+    await approve(a);
     const control = (action, body) => app.call(`/internal/sftp/${action}`, { token: SECRET, body });
     const tick = async () => {
         const listed = (await control('tick', { serviceUp: false })).data.users;
@@ -244,7 +246,7 @@ test('SFTP keeps one account name through a rename and drops admissions after a 
     assert.equal((await app.call('/api/admin/users', { token: app.admin() })).data.users[0].usedBytes, 7, 'usage still found');
 
     // Someone else takes the freed name: a different SFTPGo account and home.
-    await app.register('ftp_alice');
+    await approve(await app.register('ftp_alice'));
     const names = (await tick()).map(user => user.username);
     assert.equal(new Set(names).size, 2);
     const newcomer = await signIn('ftp_alice');
@@ -267,6 +269,7 @@ test('SFTP keeps one account name through a rename and drops admissions after a 
 
     // A restored account whose old name was taken meanwhile also signs in both steps.
     const c = await app.register('ftp_carol');
+    await approve(c);
     assert.equal((await app.call('/api/account', { token: c.token, method: 'DELETE' })).status, 200);
     await app.register('ftp_carol');
     assert.equal((await app.call('/api/profile/username', { token: (await app.login('ftp_carol', PASSWORD)).data.token,

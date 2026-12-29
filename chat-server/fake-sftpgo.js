@@ -8,7 +8,9 @@ const http = require('node:http');
 const {Server, utils} = require('ssh2');
 const dir = process.argv[process.argv.indexOf('--config-dir') + 1];
 const config = JSON.parse(fs.readFileSync(path.join(dir,'sftpgo.json'),'utf8'));
-const users = new Map();
+const users = new Map(), sessions = new Map();
+let sessionId = 0;
+const disconnect = username => { for (const session of sessions.values()) if (session.username === username) session.connection.end(); };
 
 const api = config.httpd.bindings[0];
 http.createServer((req,res)=>{
@@ -16,8 +18,9 @@ http.createServer((req,res)=>{
         const url = new URL(req.url,'http://local'), name = decodeURIComponent(url.pathname.split('/')[4] || '');
         let body = {};
         if (url.pathname.endsWith('/token')) body = {access_token:'token'};
-        else if (url.pathname.endsWith('/connections')) body = [];
-        else if (req.method === 'PUT') users.set(name,JSON.parse(raw));
+        else if (url.pathname.endsWith('/connections')) body = [...sessions].map(([connection_id,{username}])=>({connection_id,username}));
+        else if (url.pathname.includes('/connections/')) sessions.get(name)?.connection.end();
+        else if (req.method === 'PUT') { users.set(name,JSON.parse(raw)); if (url.searchParams.get('disconnect')) disconnect(name); }
         else if (req.method === 'DELETE') users.delete(name);
         else body = [...users.values()].slice(Number(url.searchParams.get('offset') || 0));
         res.setHeader('Content-Type','application/json');res.end(JSON.stringify(body));
@@ -38,7 +41,9 @@ new Server({hostKeys:[fs.readFileSync(config.sftpd.host_keys[0])]},connection=>{
             if (!response.ok) return context.reject(['password']);
             const user = await response.json();
             users.set(user.username,{...user,used_quota_size:0});home = user.home_dir;
-            fs.mkdirSync(home,{recursive:true,mode:0o700});context.accept();
+            fs.mkdirSync(home,{recursive:true,mode:0o700});
+            const id = String(++sessionId);sessions.set(id,{username:user.username,connection});
+            connection.on('close',()=>sessions.delete(id));context.accept();
         })().catch(()=>context.reject(['password']));
     });
     connection.on('session',accept=>accept().on('sftp',acceptSFTP=>{
