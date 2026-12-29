@@ -12,6 +12,8 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Questions:**
   1. Which files: chat uploads, SFTP files, or both?
   2. What is it for: saving space (identical content stored once), file names on disk that reveal nothing, or checking that files are not damaged?
+- **Owner answer (2026-12-29):** "防毒" (protect against viruses). Hash file names alone do not do this; uploads need scanning.
+- **Open question:** ClamAV scanning on the Pi (needs `sudo` install and about 1 GB or more of memory; 1.9 GiB was available), or a lighter check of each SHA-256 against a list of known malware (catches only exact known files).
 
 ### SFTP security fixes
 
