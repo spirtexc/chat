@@ -6,10 +6,12 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### SFTP access on request
 
-- **Status:** In progress
+- **Status:** Needs your verification (server tests are incomplete; UI not built; not activated).
 - **Request:** "和我request 要sftp才会开给他 我后台approve 看给多少gb" (SFTP is opened only for users who ask; the administrator approves and chooses the size).
 - **Behavior / acceptance criteria:** No account has SFTP until the administrator approves it, including existing accounts. A user requests it from the profile panel and sees pending, approved (with size) or declined. In Admin, the administrator sees pending requests, approves with a size in GB (default 5) or declines, can change the size later, and can turn access off. Unapproved accounts cannot sign in over SFTP and get no personal folder. Once approved, the profile panel shows the total size, used space and remaining space (total minus used, never below 0); when usage cannot be measured it shows the total and says used and remaining are unavailable, never zero.
-- **Defaults chosen by the agent (change if wrong):** turning access off keeps the files and ends open connections, and approving again brings the same folder back; account deletion and expiry still delete the files; a declined user can ask again; the administrator can approve without a request.
+- **Defaults chosen by the agent (change if wrong):** turning access off keeps the files and ends open connections, and approving again brings the same folder back; account deletion and expiry still delete the files; a declined user can ask again; the administrator can approve without a request; restoring a deleted account keeps its approval with an empty folder; restoring a website backup brings back the approvals saved in it; used space is 0 for a folder that was never created.
+- **Implementation:** `d84c997`, test fix `8091c25`. Behavior and rollback notes: [SFTP](docs/SFTP.md#access-on-request).
+- **Verification:** Partial; see [what ran](docs/SFTP_VERIFICATION.md#access-on-request-2026-12-29). Still to run: `sftp-hardening`, `sftp` (with real SFTPGo), `static-ui`, `storage`, `writer-lock`, UI tests and build.
 
 ### Store files by hash
 

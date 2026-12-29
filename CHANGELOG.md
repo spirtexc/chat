@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- SFTP is now opened only for accounts the administrator approves. Users request it from their profile panel and see the status and their total, used and remaining space; the administrator approves with a size, declines, resizes or turns it off (files are kept). Every existing account starts without access. Needs a UI rebuild and a backend (and, if SFTP runs, supervisor) restart; stop the supervisor before rolling back. Not yet fully tested. Commits: `d84c997`, `8091c25`.
+
 - SFTP hardening from the independent review: slow uploads and restarts no longer stop it, it no longer copies the whole chat database per request, sign-in floods and idle connections are limited, and a wrong data directory can no longer delete personal files. SFTP is still not activated. Needs a backend restart. Commits: `ce3b2b1`, `950a81e`, `528ce32`, `3009a7d`.
 
 - Large avatar pictures are now shrunk automatically instead of being refused. Animated GIFs stay animated (smaller, sometimes with fewer frames); if a browser cannot do that, the first frame is saved and you are told. Needs a UI rebuild. Commit: `9e0c353`.

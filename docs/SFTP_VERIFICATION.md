@@ -51,3 +51,15 @@ Against the previous sources (`33cbf68`) with the new tests, all 5 hardening tes
 | One ordinary website request (unchanged) | 204 → 205 ms | 518 → 517 ms |
 
 An SFTP `stat` through the gateway with 50,000 messages took a median of 52 ms.
+
+## Access on request (2026-12-29)
+
+Run on the Raspberry Pi (Node 24.21.0) at `d84c997`, in a temporary worktree with temporary data, each file on its own. The run was **interrupted** when the Pi stopped responding.
+
+| Files | Result |
+| --- | --- |
+| `authorization`, `backup-policy`, `lifecycle`, `media-stream`, `media-tickets`, `message-access`, `operations`, `persistence`, `profile-validation`, `profile`, `rate-limit-server`, `rate-limit`, `realtime`, `security`, `sftp-access`, `sftp-gateway` (`*.test.js`) | 75 tests passed, 0 failed, 0 skipped |
+| `sftp-hardening`, `sftp`, `static-ui`, `storage`, `writer-lock` (`*.test.js`) | **No result** |
+| `chat-ui` tests and `npm run build` | **Not run** |
+
+So the new end-to-end case in `sftp-hardening.test.js` (fake SFTPGo) and the new real SFTPGo 2.7.6 checks in `sftp.test.js` (off refuses sign-in and keeps files, approval shows them again, reported usage) have **not run**. The real test passed 3/3 at `001f9c0`, before this change. A test-only fix after the run (`sftp.test.js`, so its unapproved account cannot expire mid-test) has not run either. The UI has not been built or viewed.

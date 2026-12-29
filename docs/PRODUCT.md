@@ -81,6 +81,7 @@ Clicking your name and picture at the top left of the chat page opens **Edit pro
 | Interface language | English, 繁體中文 or 简体中文 for the chat and sign-in pages; kept per browser. The administrator console and server error messages are not translated. |
 | Change username | Needs the current password. Sign in (website and SFTP) with the new name; history, DMs, groups, files and SFTP files stay. |
 | Change password | Needs the current password; signs out every other session. |
+| SFTP file access | Request it; shows waiting, declined (can ask again) or approved with total, used and remaining space. See [SFTP](SFTP.md#access-on-request). |
 | Invite | Opens the invitation card. |
 | Delete account | Warns, and needs the username typed exactly. |
 
@@ -106,4 +107,4 @@ Admin Storage & maintenance now has populated project-relative backup location, 
 
 ## Optional personal SFTP (implemented locally, not activated)
 
-Every chat account can use its website credentials for its isolated SFTP space, default 5 decimal GB. Admin → Users & SFTP lists creation/shared activity/effective expiry, per-user capacity, measured logical usage and Never expires. Website and successful SFTP activity share inactivity expiry. Expiry revokes sessions and deletes personal files without retention; personal bytes are excluded from website backup/restore. Faults show unavailable usage and stop SFTP access; physical deletion can remain pending during authority/filesystem failures. [Behavior, setup and activation gate](SFTP.md). No live service or public listener was enabled.
+An account has no SFTP until the user's request is approved (or the administrator approves it unasked) with a size, default 5 decimal GB; it then uses its website credentials for its isolated space. The profile panel shows the decision and the total, used and remaining space. Admin → Users & SFTP lists pending requests first (with a count in the navigation), can approve, decline, resize and turn access off (files are kept), and lists creation/shared activity/effective expiry, per-user capacity, measured logical usage and Never expires. Website and successful SFTP activity share inactivity expiry. Expiry revokes sessions and deletes personal files without retention; personal bytes are excluded from website backup/restore. Faults show unavailable usage and stop SFTP access; physical deletion can remain pending during authority/filesystem failures. [Behavior, setup and activation gate](SFTP.md). No live service or public listener was enabled.
