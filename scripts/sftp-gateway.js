@@ -29,12 +29,12 @@ const server = new Server({hostKeys:[fs.readFileSync(config.hostKey)],ident:'Cha
         if (context.method !== 'password' || authenticated || upstream) return context.reject(['password']);
         void (async()=>{
             const user = await call('gateway-auth',{username:context.username,password:context.password,protocol:'SSH',ip:info.ip});
-            identity={username:context.username,space:path.basename(user.home_dir)};
+            identity={username:context.username,space:path.basename(user.home_dir),version:user.authVersion};
             upstream = new Client();
             upstream.on('error',close);upstream.on('close',()=>connection.end());
             await new Promise((resolve,reject)=>{
                 upstream.once('ready',resolve);upstream.once('error',reject);
-                upstream.connect({host:'127.0.0.1',port:config.upstreamPort,username:context.username,password:user.upstreamPassword,
+                upstream.connect({host:'127.0.0.1',port:config.upstreamPort,username:user.username,password:user.upstreamPassword,
                     readyTimeout:1500,hostVerifier:key=>key.equals(Buffer.from(config.upstreamKey,'base64'))});
             });
             upstream.setNoDelay(true);authenticated=true;context.accept();

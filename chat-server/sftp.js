@@ -64,10 +64,12 @@ function authorized(req, secret) {
     const actual = Buffer.from(req.get('authorization') || ''); const expected = Buffer.from(`Bearer ${secret}`);
     return actual.length === expected.length && crypto.timingSafeEqual(actual, expected) && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 }
+// The account's name inside SFTPGo, unchanged by a website rename.
+const loginName = user => user.sftpName || user.username;
 function descriptor(user, root, inactivity) {
-    return {status:1, username:user.username, home_dir:path.join(root,'homes',space(user)), public_keys:[], virtual_folders:[],
+    return {status:1, username:loginName(user), home_dir:path.join(root,'homes',space(user)), public_keys:[], virtual_folders:[],
         quota_size:user.sftpQuotaBytes ?? DEFAULT_QUOTA, quota_files:0, max_sessions:4, expiration_date:deadline(user,inactivity) || 0,
         permissions:{'/':['list','download','upload','overwrite','delete','rename','create_dirs']},
         filters:{denied_login_methods:['publickey','keyboard-interactive','publickey+password','publickey+keyboard-interactive'], denied_protocols:['FTP','DAV','HTTP'], user_type:''}, filesystem:{provider:0}};
 }
-module.exports = {begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};
+module.exports = {loginName, begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};
