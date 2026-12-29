@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import './Admin.css';
 import StorageSettings from './StorageSettings.jsx';
 import UserStorage from './UserStorage.jsx';
+import { AdminInviteCard } from './InviteCard.jsx';
 import { sortInvitations } from '../utils/invitations.js';
 
 const api = '/api/admin';
@@ -47,6 +48,7 @@ export default function Admin() {
   const [inviteLoading, setInviteLoading] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const [inventoryVersion, setInventoryVersion] = useState(0);
+  const [openInvite, setOpenInvite] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [archives, setArchives] = useState([]);
   const [accountSearch, setAccountSearch] = useState('');
@@ -141,7 +143,7 @@ export default function Admin() {
       if (err.status !== 401) throw err;
       expired = true;
     }
-    setSession(null); setInvites([]); setAccounts([]); setArchives([]);
+    setSession(null); setOpenInvite(null); setInvites([]); setAccounts([]); setArchives([]);
     setInviteHistory([]); setShowUnusable(false); setInviteError('');
     setLoaded(false); setLoading(false); setUpdatedAt(null); setPage('overview');
     setAccountId(''); setArchiveId(''); setAccountSearch(''); setArchiveSearch(''); setTier('all');
@@ -168,6 +170,10 @@ export default function Admin() {
     try { await navigator.clipboard.writeText(data.code); }
     catch { throw new Error('Could not copy the invitation code. Allow clipboard access and try again.'); }
     setNotice('Invitation code copied.');
+  });
+  const showInvitation = item => perform(`show-${item.id}`, async () => {
+    const data = await request(`/invites/${encodeURIComponent(item.id)}/code`, { cache: 'no-store' });
+    setOpenInvite({ id: item.id, code: data.code, expiresAt: item.expiresAt, status: item.status });
   });
   const toggleInviteSort = field => setInviteSort(current => ({
     field, direction: current.field === field && current.direction === 'ascending' ? 'descending' : 'ascending',
@@ -245,11 +251,11 @@ export default function Admin() {
             {loaded && <div className="admin-split"><section className="admin-panel"><h2>Accounts <span className="admin-badge">{visibleAccounts.length}</span></h2>{visibleAccounts.length ? <ul className="admin-records">{visibleAccounts.map(account => <li key={account.userId}><button className={`admin-record ${accountId === account.userId ? 'admin-record-selected' : ''}`} aria-pressed={accountId === account.userId} onClick={() => setAccountId(account.userId)}><strong>{account.username}</strong><span>{account.userId}</span><small>Archived {date(account.deletedAt)}</small></button></li>)}</ul> : <p className="admin-empty">{accounts.length ? 'No accounts match your search.' : 'No archived accounts.'}</p>}</section><section className="admin-panel admin-details"><h2>Account details</h2>{selectedAccount ? <><dl><dt>Username</dt><dd>{selectedAccount.username}</dd><dt>Account ID</dt><dd>{selectedAccount.userId}</dd><dt>Archived</dt><dd>{date(selectedAccount.deletedAt)}</dd><dt>Reason</dt><dd>{selectedAccount.reason || 'Not provided'}</dd></dl><button disabled={!!busy || loading} onClick={() => restore(selectedAccount)}>{busy === 'restore' ? 'Restoring…' : 'Restore account'}</button></> : <p className="admin-empty">Select an account to view details and restore it.</p>}</section></div>}
           </>}
           {(page === 'conversations' || page === 'agent') && <section className="admin-panel admin-unconnected"><span className="admin-badge">Not connected</span><h2>{page === 'conversations' ? 'Website conversation records' : 'OpenClaw agent conversations'}</h2><p>{page === 'conversations' ? 'A dedicated space for reviewing website conversations. Conversation listing, search, message content and attachments are not connected.' : 'A separate workspace for conversations with OpenClaw agents. Session listing, messages and execution status are not connected.'}</p><p className="admin-muted">{page === 'conversations' ? 'Administrator access to public, group and private conversations still needs a confirmed permission scope. No private conversation data is fetched.' : 'New-conversation and existing-session behavior still needs confirmation. No Gateway connection is made and no messages are sent.'}</p></section>}
-          {page === 'invites' && <section className="admin-panel"><h2>Generate registration invitations</h2><p className="admin-muted">Click a masked token in the inventory to copy its full code. The inventory refreshes every 15 seconds. Invitation records persist across backend restarts; administrator login does not.</p><form onSubmit={createInvites} className="admin-toolbar"><label>Number of codes<input required type="number" min="1" max="1000" step="1" value={count} onChange={e => setCount(e.target.value)} /></label><button disabled={!!busy} type="submit">{busy === 'invites' ? 'Generating…' : 'Generate codes'}</button></form>{invites.length ? <><div className="admin-section-heading"><h3>Latest generated codes ({invites.length})</h3><button className="admin-secondary" disabled={!!busy} onClick={copyInvites}>Copy codes</button></div><ul className="admin-invites">{invites.map(invite => <li key={invite.code}><code>{invite.code}</code><span>Expires {date(invite.expiresAt)}</span></li>)}</ul></> : <p className="admin-empty">No codes generated in this session.</p>}
+          {page === 'invites' && <section className="admin-panel"><h2>Generate registration invitations</h2><p className="admin-muted">Click a masked token in the inventory to copy its full code, or Show to open it with its status. The inventory refreshes every 15 seconds. Invitation records persist across backend restarts; administrator login does not.</p><form onSubmit={createInvites} className="admin-toolbar"><label>Number of codes<input required type="number" min="1" max="1000" step="1" value={count} onChange={e => setCount(e.target.value)} /></label><button disabled={!!busy} type="submit">{busy === 'invites' ? 'Generating…' : 'Generate codes'}</button></form>{invites.length ? <><div className="admin-section-heading"><h3>Latest generated codes ({invites.length})</h3><button className="admin-secondary" disabled={!!busy} onClick={copyInvites}>Copy codes</button></div><ul className="admin-invites">{invites.map(invite => <li key={invite.code}><code>{invite.code}</code><span>Expires {date(invite.expiresAt)}</span></li>)}</ul></> : <p className="admin-empty">No codes generated in this session.</p>}
             <div className="admin-section-heading"><h3>Invitation history</h3><button className="admin-secondary" disabled={inviteLoading} onClick={() => setInventoryVersion(value => value + 1)}>Refresh invitations</button></div>
             <label className="admin-checkbox"><input type="checkbox" checked={showUnusable} onChange={event => { setInviteHistory([]); setShowUnusable(event.target.checked); }} />Show unusable codes / 顯示不可用的邀請碼（已過期、已兌換、已撤銷）</label>
             {inviteLoading && <p role="status">Loading invitations…</p>}
-            {inviteError ? <p className="admin-alert" role="alert">{inviteError} Use Refresh invitations to retry.</p> : <div className="admin-invitation-table" tabIndex="0" role="region" aria-label="Invitation history"><table><thead><tr>{[['codePreview', 'Token'], ['createdAt', 'Generated'], ['createdBy', 'Generated by'], ['expiresAt', 'Expires'], ['status', 'Status']].map(([field, label]) => <th key={field} scope="col" onClick={() => toggleInviteSort(field)} aria-sort={inviteSort.field === field ? inviteSort.direction : 'none'}><button className="admin-sort">{label} <span aria-hidden="true">{inviteSort.field === field ? inviteSort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></th>)}</tr></thead><tbody>{visibleInvites.map(item => <tr key={item.id}><td><button className="admin-code-copy" disabled={!!busy} title="Copy full invitation code" aria-label={`Copy invitation ${item.codePreview}`} onClick={() => copyInvitation(item)}><code>{item.codePreview}</code></button></td><td>{date(item.createdAt)}</td><td>{item.createdBy}</td><td>{date(item.expiresAt)}</td><td>{{ active: 'Active / 可使用', expired: 'Expired / 已經過期', redeemed: 'Redeemed / 已兌換', revoked: 'Revoked / 已撤銷' }[item.status] || 'Unknown'}</td></tr>)}</tbody></table>{!inviteLoading && !visibleInvites.length && <p className="admin-empty">No invitations match this filter.</p>}</div>}
+            {inviteError ? <p className="admin-alert" role="alert">{inviteError} Use Refresh invitations to retry.</p> : <div className="admin-invitation-table" tabIndex="0" role="region" aria-label="Invitation history"><table><thead><tr>{[['codePreview', 'Token'], ['createdAt', 'Generated'], ['createdBy', 'Generated by'], ['expiresAt', 'Expires'], ['status', 'Status']].map(([field, label]) => <th key={field} scope="col" onClick={() => toggleInviteSort(field)} aria-sort={inviteSort.field === field ? inviteSort.direction : 'none'}><button className="admin-sort">{label} <span aria-hidden="true">{inviteSort.field === field ? inviteSort.direction === 'ascending' ? '↑' : '↓' : '↕'}</span></button></th>)}</tr></thead><tbody>{visibleInvites.map(item => <tr key={item.id}><td><button className="admin-code-copy" disabled={!!busy} title="Copy full invitation code" aria-label={`Copy invitation ${item.codePreview}`} onClick={() => copyInvitation(item)}><code>{item.codePreview}</code></button> <button className="admin-secondary" disabled={!!busy} aria-label={`Show invitation ${item.codePreview}`} onClick={() => showInvitation(item)}>Show</button></td><td>{date(item.createdAt)}</td><td>{item.createdBy}</td><td>{date(item.expiresAt)}</td><td>{{ active: 'Active / 可使用', expired: 'Expired / 已經過期', redeemed: 'Redeemed / 已兌換', revoked: 'Revoked / 已撤銷' }[item.status] || 'Unknown'}</td></tr>)}</tbody></table>{!inviteLoading && !visibleInvites.length && <p className="admin-empty">No invitations match this filter.</p>}</div>}
           </section>}
           {page === 'users' && <UserStorage request={request} />}
           {page === 'storage' && <StorageSettings request={request} />}
@@ -261,6 +267,7 @@ export default function Admin() {
           </>}
         </div>
       </div>}
+      {openInvite && <AdminInviteCard key={openInvite.id} invite={openInvite} request={request} onClose={() => setOpenInvite(null)} />}
     </main>
   );
 }

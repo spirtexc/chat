@@ -308,3 +308,15 @@ test('DM attachment access follows history: first contact, accept, forwarding an
         assert.deepEqual(history.map(message => message.fileId), [cFirst]);
     } finally { sockets.forEach(s => s.disconnect()); await app.stop(); }
 });
+
+test('a redeemed invitation leaves the creator\'s outstanding list', async () => {
+    const app = await startServer();
+    try {
+        const creator = await registered(app.baseUrl, await adminLogin(app.baseUrl), 'inviter');
+        const outstanding = async () => (await (await fetch(`${app.baseUrl}/api/invites`, { headers: auth(creator) })).json()).map(invite => invite.code);
+        const { code } = await (await fetch(`${app.baseUrl}/api/invites`, { method: 'POST', headers: auth(creator) })).json();
+        assert.deepEqual(await outstanding(), [code]);
+        assert.equal((await signup(app.baseUrl, 'invitee', 'lifecycle-pass-1', code)).response.status, 200);
+        assert.deepEqual(await outstanding(), []);
+    } finally { await app.stop(); }
+});

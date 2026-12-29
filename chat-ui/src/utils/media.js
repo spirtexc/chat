@@ -115,6 +115,13 @@ export function embedsFor(segments) {
         .slice(0, MAX_EMBEDS_PER_MESSAGE);
 }
 
+// The embed of a message that is nothing but one embeddable link, else null.
+export function soleEmbed(segments) {
+  const links = segments.filter(segment => segment.type === 'link');
+  if (links.length !== 1 || segments.some(segment => segment.type === 'text' && segment.value.trim())) return null;
+  return classifyLink(links[0].value);
+}
+
 // A space to put before pasted text when it would otherwise glue a link onto the
 // link just before the caret.
 export function pasteSeparator(before, pasted) {

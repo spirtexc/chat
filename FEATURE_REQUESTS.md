@@ -4,6 +4,32 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### SFTP large uploads
+
+- **Status:** Needs your verification (SFTP is not activated on the Pi).
+- **Request:** Fix the disconnect on SFTP uploads over about 1 MB.
+- **Acceptance criteria:** Large and pipelined transfers complete byte-identical, with per-request admission unchanged and bounded memory.
+- **Implementation:** `9f95b3f`, `fac114a`.
+- **Not verified:** a real SFTPGo backend, FileZilla/WinSCP, transfers over the Tailnet. Remaining limits are listed in [SFTP](docs/SFTP.md).
+
+### Invitation code card
+
+- **Status:** Needs your verification
+- **Request:** "when click invite popup a card user will see the status then i can copy"
+- **Behavior / acceptance criteria:** Invite opens an in-page card, not a browser alert, with the full code, Copy with visible feedback and manual-copy fallback, unused/used/expired status kept current, expiry time and Close/Escape. Outstanding codes can be seen again through Invite; administrators can open any inventory code with **Show**. No new code storage or server exposure.
+- **Implementation:** `1d03fa3`, local branch `chat-admin`.
+- **Verification (2026-12-29):** UI tests (19) and `authorization.test.js` (7) passed on the Pi and the UI built there. In a desktop browser with mocked API responses: card from Invite, two codes plus the no-slots message, copy success (stubbed clipboard) and failure fallback, used and expired status updates, Escape, and administrator Show with a status change. Not checked: phones, a real system clipboard, or the card against the real server in a browser.
+- **Activation:** Live on the Pi since 2026-12-29.
+
+### Stream uploaded video and audio; show link-only messages as media
+
+- **Status:** Needs your verification
+- **Request:** Videos should play while downloading. A message containing only a YouTube/GIF link should show just the video or image.
+- **Behavior / acceptance criteria:** Uploaded video/audio plays before the download ends and can seek, without the session token in any URL; DM visibility, logout, expiry and account deletion still apply to each request. A single embeddable link with no other text shows only the embed plus **Open original**, falling back to the link if loading fails.
+- **Implementation:** `a71c298`, local branch `chat-admin`.
+- **Verification (2026-12-29):** All server test files (run one at a time; one SFTP test skipped) and UI tests passed on the Pi, and the UI built there. In a desktop browser with a mocked ticket and local Range server: playback with 16 s of 120 s buffered, seek, recovery with a new ticket after a forced player error, and link-only image/YouTube/broken-link messages. Not checked: phones (including iOS Safari) and the player against the real server in a browser.
+- **Activation:** Live on the Pi since 2026-12-29.
+
 ### Built UI and start on boot
 
 - **Status:** Needs your verification (live on the Pi since 2026-12-28; an actual reboot not yet tested).

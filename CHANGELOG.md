@@ -4,6 +4,12 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- SFTP: large or many pipelined uploads and downloads no longer drop the connection, and the OpenSSH `sftp` client now connects and exits normally. SFTP is still not activated. Commits: `9f95b3f`, `fac114a`.
+
+- **Invite** now opens a card with the full code, a Copy button, whether it is unused, used or expired, and its expiry time, instead of a browser pop-up. Your outstanding codes are listed there too, and administrators can open a code from the invitation list with **Show**. Needs a UI rebuild. Commit: `1d03fa3`.
+
+- Uploaded videos and audio now stream: playback starts before the download finishes and you can seek. A message that is only a YouTube, image or video link shows just the player or image with an "Open original" link. Needs a UI rebuild and backend restart. Commit: `a71c298`.
+
 - Run the chat from built files without the Vite development server: the backend serves the UI (including `/admin`) with caching headers, a Host check and no proxied access to internal routes; new scripts start it, restart it on failure and start it at boot through `crontab`; a data lock left by an earlier boot no longer blocks startup. Commit: `70e9912`.
 
 - Security: a DM recipient can no longer download or re-share attachments from queued or rejected messages with a known file ID, including after the sender deletes their account (which previously also revealed the hidden messages). Sending from an expired account's open connection is rejected with a reply and does not revive it. Needs a backend restart. Commit: `91fcd4f`.

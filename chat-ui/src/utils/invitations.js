@@ -8,3 +8,11 @@ export function sortInvitations(items, { field, direction }) {
     return result * multiplier || String(a.id).localeCompare(String(b.id));
   });
 }
+
+// Status of a user's own code. `outstanding`: the server still lists it, which
+// it does only until the code is used or expires. A used code stays used.
+export function inviteStatus(invite, outstanding, now) {
+  if (invite.status === 'used') return 'used';
+  if (invite.expiresAt <= now) return 'expired';
+  return outstanding ? 'unused' : 'used';
+}

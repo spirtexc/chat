@@ -1,0 +1,15 @@
+.invite-card { margin: auto; width: min(30rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: 1.4rem; background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--bg-tertiary); border-radius: var(--border-radius); box-shadow: var(--shadow-lg); }
+.invite-card::backdrop { background: rgba(2, 6, 23, .7); }
+.invite-card h2 { font-size: 1.1rem; margin-bottom: 1rem; }
+.invite-card ul { list-style: none; display: grid; gap: 1rem; }
+.invite-item { display: grid; gap: .6rem; }
+.invite-card .invite-item textarea { width: 100%; resize: none; font-family: ui-monospace, monospace; font-size: .9rem; overflow-wrap: anywhere; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--bg-tertiary); border-radius: 8px; padding: .6rem; }
+.invite-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; font-size: .8rem; color: var(--text-secondary); }
+.invite-status { border: 1px solid currentColor; border-radius: 20px; padding: .1rem .6rem; }
+.invite-status-unused { color: var(--success); }
+.invite-status-used { color: #a5b4fc; }
+.invite-status-expired, .invite-status-revoked { color: var(--danger); }
+.invite-feedback { font-size: .8rem; color: var(--text-secondary); }
+.invite-feedback:empty { display: none; }
+.invite-error { color: #fca5a5; margin-bottom: .8rem; font-size: .9rem; }
+.invite-card .invite-close { margin-top: 1rem; width: 100%; background: var(--bg-tertiary); }

@@ -33,7 +33,9 @@
 | Link ending in mp4, webm, or mp3, wav, ogg, m4a, aac, flac, opus | Video or audio player |
 | YouTube `watch`, `youtu.be` or `shorts` link on an exact YouTube host with a valid video ID | `youtube-nocookie.com` player, no autoplay |
 | Uploaded image (also bmp) | Inline image, fetched when scrolled near |
-| Uploaded video (also m4v, mov, ogv) or audio | Play button; the whole file (up to 25 MiB) is downloaded before playback |
+| Uploaded video (also m4v, mov, ogv) or audio | Player that streams while downloading and can seek, loaded when scrolled near |
+
+A message that is only one embeddable link (image, video, audio or YouTube) shows the player or image without the URL text, with an **Open original** link; if the image or file fails to load, the normal link is shown instead. A YouTube frame does not report failures, so an unavailable video shows YouTube's own message.
 
 Up to 20 links per message are embedded, repeats included. Links glued together are split at each inner `http(s)://`, unless punctuation such as `=`, `/`, `?` or `#` before it shows it belongs to the outer URL. Uploaded types are chosen by filename extension, and codec support depends on the browser; Download remains. Expired or missing files are not previewed. A linked embed that fails to load is hidden and its link remains; `http` media may be blocked on an `https` page. The request list in the sidebar still shows plain text.
 
@@ -67,6 +69,12 @@ The message list opens at the latest message and follows new content only while 
 - Security findings and launch gates: [Security](SECURITY.md)
 
 Refresh this snapshot whenever behavior changes. Preserve the distinction between **intended**, **implemented**, and **verified** behavior; list actual check results separately in the relevant guide or changelog.
+
+## Invitation card
+
+The chat page's **Invite** button creates a code and opens a card ([component](../chat-ui/src/components/InviteCard.jsx)) listing the user's outstanding codes, each with its status, expiry time and a Copy button. The new code is also copied automatically when the browser allows it; if copying fails the code is selected for manual copying. When both slots are taken the card shows that message and the existing codes. While the card is open and the page visible, status refreshes every 5 seconds: the server lists only outstanding codes, so one that disappears before expiry is shown as used. Used and expired codes are not listed again after the card is closed. Escape or Close dismisses it.
+
+In the administrator inventory, **Show** opens the same card for any listed code, with the status reported by the server (including revoked).
 
 ## Invitation inventory
 
