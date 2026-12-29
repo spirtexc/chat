@@ -23,7 +23,7 @@ async function harness(t, {limits} = {}) {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sftp-gateway-'));
     const key=require('../scripts/sftp-supervisor').hostPrivateKey();
     const hostKey=path.join(dir,'host');fs.writeFileSync(hostKey,key,{mode:0o600});
-    const state={events:[],files:new Map(),beginDelay:0,denyAfter:Infinity,begins:0,auths:0};
+    const state={events:[],files:new Map(),closed:[],beginDelay:0,denyAfter:Infinity,begins:0,auths:0};
     const user={userId:'user_100_0000000000000001',username:'alice',registerDate:Date.now(),lastActivityAt:Date.now()};
 
     const backend=http.createServer((req,res)=>{
@@ -58,7 +58,9 @@ async function harness(t, {limits} = {}) {
                 data.copy(file,offset);ftp.status(id,STATUS_CODE.OK);
             });
             ftp.on('READ',(id,handle,offset,length)=>{state.events.push('read');const file=state.files.get(handle.toString());if(offset>=file.length)ftp.status(id,STATUS_CODE.EOF);else ftp.data(id,file.subarray(offset,offset+length));});
-            ftp.on('CLOSE',id=>{state.events.push('close');ftp.status(id,STATUS_CODE.OK);});
+            ftp.on('CLOSE',(id,handle)=>{state.events.push('close');state.closed.push(handle.toString());ftp.status(id,STATUS_CODE.OK);});
+            ftp.on('FSTAT',(id,handle)=>{state.events.push('fstat');ftp.attrs(id,{mode:0o100600,size:state.files.get(handle.toString()).length,uid:0,gid:0,atime:0,mtime:0});});
+            for(const name of ['REMOVE','RENAME','SETSTAT','FSETSTAT'])ftp.on(name,id=>{state.events.push(name.toLowerCase());ftp.status(id,STATUS_CODE.OK);});
             ftp.on('STAT',id=>{state.events.push('stat');ftp.attrs(id,{mode:0o100600,size:7,uid:0,gid:0,atime:0,mtime:0});});
         }));
     });
@@ -90,7 +92,13 @@ async function harness(t, {limits} = {}) {
         extra.connect({host:'127.0.0.1',port,username,password:'pass',localAddress,readyTimeout:5000,hostVerifier:()=>true});});
     const silent=localAddress=>new Promise(resolve=>{const socket=net.connect({port,host:'127.0.0.1',localAddress});extras.push(socket);
         const opened=Date.now();socket.on('data',()=>{});socket.on('error',()=>{});socket.on('close',()=>resolve(Date.now()-opened));});
-    return {state,client,ftp,call,dir,port,attempt,silent};
+    // A further signed-in connection with its own SFTP session.
+    const another=async()=>{const extra=new Client();extras.push(extra);extra.on('error',()=>{});
+        await new Promise((resolve,reject)=>{extra.once('ready',resolve);extra.once('error',reject);extra.connect({host:'127.0.0.1',port,username:'alice',password:'pass',readyTimeout:5000,hostVerifier:()=>true});});
+        const session=await new Promise((resolve,reject)=>extra.sftp((error,value)=>error?reject(error):resolve(value)));
+        return {client:extra,ftp:session,call:(method,...args)=>new Promise((resolve,reject)=>session[method](...args,(error,value)=>error?reject(error):resolve(value)))};
+    };
+    return {state,client,ftp,call,dir,port,attempt,silent,another};
 }
 
 // Every upstream request sits alone inside its own begin/finish admission, in order.
@@ -200,4 +208,90 @@ test('one account cannot exceed its session cap, and idle sessions are closed',{
     assert.equal(await attempt('alice'),'refused');
     const started=Date.now();await closed;
     assert(Date.now()-started<5000);
+});
+
+// Resolves to the value, or 'waiting' if the request has not been answered.
+const answered = (promise,ms=400) => Promise.race([promise,sleep(ms).then(()=>'waiting')]);
+const within = promise => answered(promise,5000).then(value=>{assert.notEqual(value,'waiting');return value;});
+
+test('one write-capable file per user; further opens wait without blocking the connection',{timeout:60000},async t=>{
+    const {state,call,another}=await harness(t);
+    state.files.set('old',Buffer.from('contents'));
+    const second=await another();
+    const first=await call('open','a','w');
+    const sameConnection=call('open','b','w'), otherConnection=second.call('open','c','w');
+    assert.equal(await answered(sameConnection),'waiting');
+    assert.equal(await answered(otherConnection),'waiting');
+    // Reads, other requests and the active upload carry on, on both connections.
+    await within(call('stat','x'));await within(second.call('stat','x'));
+    const reader=await within(call('open','old','r'));
+    const other=await within(second.call('open','old','r'));
+    await within(call('write',first,Buffer.from('data'),0,4,0));
+    await within(call('close',reader));await within(second.call('close',other));
+    assert.deepEqual(state.events.filter(event=>event==='open').length,3,'no parked open reached the upstream');
+    await within(call('close',first));
+    const b=await within(sameConnection);
+    assert.equal(await answered(otherConnection),'waiting');
+    await within(call('close',b));
+    await within(second.call('close',await within(otherConnection)));
+    assert.deepEqual(state.closed.filter(name=>name!=='old'),['a','b','c']);
+});
+
+test('a waiting connection outlives the idle limit; a stalled writer is disconnected',{timeout:60000},async t=>{
+    const {state,client,call,another}=await harness(t,{limits:{idleTimeoutMs:600,writeIdleMs:2500}});
+    const second=await another();
+    const handle=await call('open','held','w');
+    const closed=new Promise(resolve=>client.once('close',resolve));
+    const parked=second.call('open','next','w');
+    // The holder stays busy with writes well past both limits.
+    for(let i=0;i<12;i++){await sleep(300);await within(call('write',handle,Buffer.alloc(1),0,1,i));}
+    assert.equal(await answered(parked,100),'waiting');
+    // Then it stops writing but keeps the connection busy: it must still give up its turn.
+    const busy=setInterval(()=>call('stat','x').catch(()=>{}),200);t.after(()=>clearInterval(busy));
+    const next=await within(parked);
+    clearInterval(busy);
+    await within(closed);
+    assert.deepEqual(state.closed,['held'],'the unfinished upload was closed upstream first');
+    await within(second.call('close',next));
+});
+
+test('a holder or waiter that disconnects frees its place',{timeout:60000},async t=>{
+    const {state,client,call,another}=await harness(t);
+    const leaving=await another(), last=await another();
+    await call('open','first','w');
+    const gone=leaving.call('open','never','w');gone.catch(()=>{});
+    const parked=last.call('open','last','w');
+    assert.equal(await answered(parked),'waiting');
+    leaving.client.destroy();await sleep(200);
+    client.destroy();
+    await within(parked);
+    assert.deepEqual(state.closed,['first']);
+    assert(!state.files.has('never'));
+});
+
+test('waiting opens are bounded, and nothing else can change what SFTPGo counts',{timeout:60000},async t=>{
+    const {state,ftp,call,another}=await harness(t,{limits:{waitingPerUser:2}});
+    const second=await another();
+    const handle=await call('open','dir/file','w');
+    const waiting=[call('open','one','w'),call('open','two','w')];
+    await assert.rejects(within(second.call('open','three','w')),/Too many uploads are waiting/);
+    for(const name of ['dir/file','/dir/file','x/../dir/./file','dir','/'])await assert.rejects(second.call('unlink',name),/being uploaded/);
+    await assert.rejects(second.call('rename','dir','elsewhere'),/being uploaded/);
+    await assert.rejects(second.call('rename','other','dir/file'),/being uploaded/);
+    await second.call('unlink','dir/file2');await second.call('rename','other','elsewhere');
+    await assert.rejects(call('setstat','old',{size:5_000_000}),/size is not supported/);
+    await assert.rejects(call('fsetstat',handle,{size:5_000_000}),/size is not supported/);
+    await assert.rejects(call('write',handle,Buffer.from('x'),0,1,50_000_000),/past the end/);
+    await assert.rejects(call('write',Buffer.from('not-open'),Buffer.from('x'),0,1,0),/Not open for writing/);
+    await assert.rejects(new Promise((resolve,reject)=>ftp.ext_openssh_hardlink('dir/file','link',error=>error?reject(error):resolve())));
+    assert(!state.events.includes('setstat') && !state.events.includes('write'));
+    await call('close',handle);
+    for(const next of waiting)await call('close',await within(next));
+    await call('unlink','dir/file');
+    // Keeping the old contents, an upload may continue from the current size.
+    state.files.set('resume',Buffer.alloc(6*1048576));
+    const resumed=await call('open','resume','r+');
+    await call('write',resumed,Buffer.from('tail'),0,4,6*1048576);
+    assert(state.events.includes('fstat'));
+    await call('close',resumed);
 });

@@ -91,7 +91,8 @@ function configuration({backend,secret,bind,port,controlPort,root,admin,password
     if (!['127.0.0.1','::1'].includes(bind) && !/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(bind)) throw new Error('Bind only loopback or explicit Tailnet IPv4');
     if (port === controlPort || (bind.includes('.') && bind.split('.').some(part=>Number(part)>255))) throw new Error('Invalid listener address/port overlap');
     for (const value of [port,controlPort]) if (!Number.isInteger(value) || value < 1024 || value > 65535) throw new Error('Invalid port');
-    return {common:{idle_timeout:15,upload_mode:0},sftpd:{bindings:[{address:bind,port}],enabled_ssh_commands:[],keyboard_interactive_authentication:false,max_auth_tries:3},
+    // The gateway owns idle limits; a session waiting for its turn to write sends nothing.
+    return {common:{idle_timeout:0,upload_mode:0},sftpd:{bindings:[{address:bind,port}],enabled_ssh_commands:[],keyboard_interactive_authentication:false,max_auth_tries:3},
         ftpd:{bindings:[]},webdavd:{bindings:[]},telemetry:{bind_port:0},
         httpd:{bindings:[{address:'127.0.0.1',port:controlPort,enable_web_admin:false,enable_web_client:false,enable_rest_api:true}]},
         data_provider:{driver:'sqlite',name:path.join(root,'service','sftpgo.db'),create_default_admin:true,track_quota:1,external_auth_hook:`${backend}/internal/sftp/auth`,external_auth_scope:0},
@@ -174,6 +175,20 @@ async function main() {
         }
         return result;
     };
+    const serviceAccounts = async () => {
+        const result=[];
+        for(let offset=0;;offset+=500){const batch=await api(`/users?limit=500&offset=${offset}`);result.push(...batch);if(batch.length<500)return result;}
+    };
+    // SFTPGo never counts a file it was writing when it was killed, so recount every space
+    // while nothing can write. The lease is renewed only while SFTPGo keeps answering.
+    const recount = async () => {
+        const until=Date.now()+5*60_000, alive=()=>{lastHealthy=Date.now();renewLease();};
+        for(const user of await serviceAccounts()){await api(`/quotas/users/${encodeURIComponent(user.username)}/scan`,{method:'POST'});alive();}
+        while(!stopped && (await api('/quotas/users/scans')).length){
+            if(Date.now()>until) throw new Error('SFTP usage recount timed out');
+            alive();await delay(100);
+        }
+    };
     const start = async () => {
         await kill();
         await inventory({serviceUp:false,error:fault,revoked:registry.revoked()}); await purgeDue();
@@ -184,6 +199,8 @@ async function main() {
         child.stdin.on('error',()=>{});
         child.on('error',()=>{child=null;});
         for(let attempts=0;attempts<50;attempts++){try{await api('/connections');break;}catch{if(attempts===49||exited(child))throw new Error('SFTPGo startup failed');await delay(100);}}
+        if (stopped) return;
+        await recount();
         if (stopped) return;
         const gatewayConfig=path.join(serviceRoot,'gateway.json');
         atomic(gatewayConfig,{backend:options.backend,secret,bind:options.bind,port:options.port,upstreamPort,hostKey,upstreamKey:utils.parseKey(fs.readFileSync(hostKey)).getPublicSSH().toString('base64')});
@@ -199,8 +216,7 @@ async function main() {
                 if(stopped) break;
                 if(exited(child) || exited(gateway)) throw new Error('SFTP service stopped');
                 const connections = await api('/connections');
-                const serviceUsers=[];
-                for(let offset=0;;offset+=500){const batch=await api(`/users?limit=500&offset=${offset}`);serviceUsers.push(...batch);if(batch.length<500)break;}
+                const serviceUsers=await serviceAccounts();
                 const usage=Object.fromEntries(serviceUsers.map(user=>[user.username,user.used_quota_size]));
                 const managed=Object.keys(registry.entries).filter(id=>!registry.entries[id].revoked);
                 // No home directory yet means nothing is stored there.

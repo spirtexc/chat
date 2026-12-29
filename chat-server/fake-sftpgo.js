@@ -20,6 +20,7 @@ http.createServer((req,res)=>{
         if (url.pathname.endsWith('/token')) body = {access_token:'token'};
         else if (url.pathname.endsWith('/connections')) body = [...sessions].map(([connection_id,{username}])=>({connection_id,username}));
         else if (url.pathname.includes('/connections/')) sessions.get(name)?.connection.end();
+        else if (url.pathname.includes('/quotas/')) body = url.pathname.endsWith('/scans') ? [] : {}; // nothing to recount
         else if (req.method === 'PUT') { users.set(name,JSON.parse(raw)); if (url.searchParams.get('disconnect')) disconnect(name); }
         else if (req.method === 'DELETE') users.delete(name);
         else body = [...users.values()].slice(Number(url.searchParams.get('offset') || 0));
