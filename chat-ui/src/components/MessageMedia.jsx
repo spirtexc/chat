@@ -3,10 +3,13 @@ import { authService } from '../services/auth';
 
 // Media loaded from a third-party (or any linked) host. The link in the message
 // text stays usable if the embed fails.
-export function LinkEmbed({ media }) {
+export function LinkEmbed({ media, onFail }) {
   const [failed, setFailed] = useState(false);
   if (failed) return null;
-  const onError = () => setFailed(true);
+  const onError = () => {
+    setFailed(true);
+    onFail?.();
+  };
 
   if (media.kind === 'youtube') {
     return (
@@ -32,33 +35,41 @@ export function LinkEmbed({ media }) {
   return <audio className="media-audio" src={media.src} controls preload="metadata" onError={onError} />;
 }
 
-// Uploaded files need the Authorization header, which media elements cannot
-// send, so the bytes are fetched and shown through a temporary blob URL.
-// Images load when scrolled near; video and audio wait for a click.
-export function UploadedMedia({ fileId, fileName, media }) {
+// Uploaded images need the Authorization header, which <img> cannot send, so
+// the bytes are fetched and shown through a temporary blob URL. Video and audio
+// stream from a short-lived ticket URL instead. Both wait until scrolled near.
+export function UploadedMedia(props) {
   const holder = useRef(null);
-  const [requested, setRequested] = useState(false);
-  const [url, setUrl] = useState(null);
-  const [error, setError] = useState('');
-  const isImage = media.kind === 'image';
+  const [near, setNear] = useState(false);
 
   useEffect(() => {
-    if (!isImage) return undefined;
     if (!window.IntersectionObserver) {
-      const timer = setTimeout(() => setRequested(true));
+      const timer = setTimeout(() => setNear(true));
       return () => clearTimeout(timer);
     }
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
-      setRequested(true);
+      setNear(true);
     }, { rootMargin: '200px' });
     observer.observe(holder.current);
     return () => observer.disconnect();
-  }, [isImage]);
+  }, []);
+
+  return (
+    <div className="uploaded-media" ref={holder}>
+      {!near ? <div className="media-status">Loading…</div>
+        : props.media.kind === 'image' ? <UploadedImage {...props} /> : <StreamedMedia {...props} />}
+    </div>
+  );
+}
+
+function UploadedImage({ fileId, fileName, media }) {
+  const [attempt, setAttempt] = useState(0);
+  const [url, setUrl] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!requested) return undefined;
     const controller = new AbortController();
     let objectUrl = null;
     (async () => {
@@ -72,34 +83,93 @@ export function UploadedMedia({ fileId, fileName, media }) {
         objectUrl = URL.createObjectURL(new Blob([blob], { type: media.type }));
         setUrl(objectUrl);
       } catch {
-        if (controller.signal.aborted) return;
-        setError('Could not load preview');
-        setRequested(false);
+        if (!controller.signal.aborted) setError('Could not load preview');
       }
     })();
     return () => {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [requested, fileId, media.type]);
+  }, [attempt, fileId, media.type]);
 
-  const load = () => {
+  if (error) {
+    return (
+      <>
+        <button type="button" className="media-load" onClick={() => { setError(''); setUrl(null); setAttempt(attempt + 1); }}>Retry image</button>
+        <div className="media-status" role="alert">{error}</div>
+      </>
+    );
+  }
+  return url
+    ? <img className="media-image" src={url} alt={fileName} onError={() => setError('This browser cannot show this file; use Download')} />
+    : <div className="media-status">Loading image…</div>;
+}
+
+// The server supports Range requests, so playback starts before the download
+// ends and seeking works. A ticket expires after a few minutes; on the next
+// failed request a new one is fetched and playback resumes where it was.
+function StreamedMedia({ fileId, media }) {
+  const [attempt, setAttempt] = useState(0);
+  const [url, setUrl] = useState(null);
+  const [error, setError] = useState('');
+  const resume = useRef({ time: 0, playing: false, loadedAt: 0 });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const response = await authService.authorizedFetch(`/api/files/${fileId}/ticket`, {
+          method: 'POST', headers: authService.getAuthHeaders(), signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const ticket = await response.json();
+        if (controller.signal.aborted) return;
+        resume.current.loadedAt = Date.now();
+        setUrl(ticket.url);
+      } catch {
+        if (!controller.signal.aborted) setError('Could not load preview');
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt, fileId]);
+
+  const retry = () => {
     setError('');
-    setRequested(true);
+    setUrl(null);
+    setAttempt(value => value + 1);
   };
-  const onError = () => setError('This browser cannot show this file; use Download');
 
+  if (error) {
+    return (
+      <>
+        <button type="button" className="media-load" onClick={retry}>Retry {media.kind}</button>
+        <div className="media-status" role="alert">{error}</div>
+      </>
+    );
+  }
+  if (!url) return <div className="media-status">Loading {media.kind}…</div>;
+
+  const Player = media.kind === 'video' ? 'video' : 'audio';
   return (
-    <div className="uploaded-media" ref={holder}>
-      {url && !error && media.kind === 'image' && <img className="media-image" src={url} alt={fileName} onError={onError} />}
-      {url && !error && media.kind === 'video' && <video className="media-video" src={url} controls autoPlay playsInline onError={onError} />}
-      {url && !error && media.kind === 'audio' && <audio className="media-audio" src={url} controls autoPlay onError={onError} />}
-      {!url && (isImage && !error
-        ? <div className="media-status">Loading image…</div>
-        : <button type="button" className="media-load" onClick={load} disabled={requested}>
-            {requested ? 'Loading…' : isImage ? 'Retry image' : `▶ Play ${media.kind}`}
-          </button>)}
-      {error && <div className="media-status" role="alert">{error}</div>}
-    </div>
+    <Player
+      className={`media-${media.kind}`}
+      src={url}
+      controls
+      playsInline
+      preload="metadata"
+      onPlay={() => { resume.current.playing = true; }}
+      onPause={event => { if (!event.currentTarget.error) resume.current.playing = false; }}
+      onTimeUpdate={event => { if (event.currentTarget.currentTime) resume.current.time = event.currentTarget.currentTime; }}
+      onLoadedMetadata={event => {
+        const { time, playing } = resume.current;
+        if (time) event.currentTarget.currentTime = time;
+        if (playing) event.currentTarget.play().catch(() => {});
+      }}
+      onError={() => {
+        // Failing again right after a new ticket means the file itself.
+        if (Date.now() - resume.current.loadedAt < 10_000) setError('This browser cannot play this file; use Download');
+        else retry();
+      }}
+    />
   );
 }

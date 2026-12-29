@@ -17,6 +17,7 @@ const config = require('./runtime-config').readConfig();
 const { createRateLimiter, createFailureGuard } = require('./rate-limit');
 const { relationKey, canSeeMessage, canAccessFile } = require('./message-access');
 const web = require('./web');
+const { createTickets, streamType } = require('./media-tickets');
 const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
 const servesUI = web.hasUI(config.uiDir);
@@ -54,6 +55,52 @@ function sessionBudget(req) {
     }
     return null;
 }
+// Audio/video streaming. Registered ahead of the /api middleware: it has its own
+// rate limit and must not open a storage transaction for every Range request.
+const mediaTickets = createTickets({ ttlMs: Number(process.env.MEDIA_TICKET_TTL_MS) || 10 * 60_000 });
+const mediaLimit = createRateLimiter({ windowMs: 60_000, limit: 300, classify: req => {
+    const ticket = mediaTickets.read(req.query.ticket);
+    return ticket && { key: `media:${ticket.userId}`, limit: 600 };
+} });
+app.get('/api/media/:fileId', mediaLimit, async (req, res) => {
+    let result;
+    try {
+        // Serialized with writers so uncommitted state is never read; the lock
+        // is released before any file bytes are sent.
+        result = await gate.exclusive(() => authorizeStream(req.query.ticket, req.params.fileId));
+    } catch { return res.status(503).json({ error: 'Storage busy or unavailable; retry later' }); }
+    if (result.status) return res.status(result.status).json({ error: result.error });
+    res.sendFile(result.path, {
+        cacheControl: false, dotfiles: 'allow', lastModified: false, etag: false,
+        headers: {
+            'Content-Type': result.type, 'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin',
+        },
+    }, error => {
+        // An unsatisfiable range arrives here; a viewer closing the stream is normal.
+        if (!error || res.headersSent) return;
+        if (error.status === 416) return res.set(error.headers).status(416).end();
+        res.status(503).json({ error: 'File temporarily unavailable' });
+    });
+});
+
+function authorizeStream(value, fileId) {
+    const ticket = mediaTickets.read(value, fileId);
+    const session = ticket && DB.sessions[ticket.sessionToken];
+    const user = session && session.userId === ticket.userId && session.expiresAt > Date.now() && findUserById(ticket.userId);
+    if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) return { status: 401, error: 'Authentication required' };
+    if (!userCanAccessFile(user.userId, fileId)) return { status: 403, error: 'File access denied' };
+    const file = DB.files[fileId];
+    if (file.expired || Date.now() >= file.expiresAt) return { status: 410, error: 'File expired' };
+    if (file.missing) return { status: 410, error: 'File unavailable' };
+    try {
+        safePath(DATA_DIR, path.relative(DATA_DIR, file.path));
+        if (!fs.lstatSync(file.path).isFile()) throw new Error('Not a regular file');
+    } catch { return { status: 410, error: 'File unavailable' }; }
+    const type = streamType(file.originalName);
+    return type ? { path: path.resolve(file.path), type } : { status: 415, error: 'This file cannot be streamed' };
+}
+
 app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300, classify: sessionBudget }));
 const loginFailures = createFailureGuard({ windowMs: 15 * 60_000, limit: 30 });
 const ordinaryJSON = express.json({limit:'32kb'}), controlJSON = express.json({limit:'1mb'});
@@ -1206,6 +1253,21 @@ app.post('/api/upload/complete', async (req, res) => {
 function userCanAccessFile(userId, fileId) {
     return canAccessFile(DB, userId, fileId);
 }
+
+// A player URL for one audio/video file, valid for a few minutes.
+app.post('/api/files/:fileId/ticket', (req, res) => {
+    const { fileId } = req.params;
+    const file = DB.files[fileId];
+    if (!file) return res.status(404).json({ error: 'File not found' });
+    if (!userCanAccessFile(req.userId, fileId)) return res.status(403).json({ error: 'File access denied' });
+    if (file.expired || file.missing || Date.now() >= file.expiresAt) return res.status(410).json({ error: 'File unavailable' });
+    if (!streamType(file.originalName)) return res.status(415).json({ error: 'This file cannot be streamed' });
+    const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    const ticket = mediaTickets.issue(token, req.userId, fileId);
+    res.set('Cache-Control', 'no-store').json({
+        url: `/api/media/${encodeURIComponent(fileId)}?ticket=${ticket.value}`, expiresAt: ticket.expiresAt,
+    });
+});
 
 // 4. Get File
 app.get('/api/files/:fileId', (req, res) => {

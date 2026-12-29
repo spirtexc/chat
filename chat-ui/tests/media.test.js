@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyLink, embedsFor, pasteSeparator, splitLinks, uploadedMedia, MAX_EMBEDS_PER_MESSAGE } from '../src/utils/media.js';
+import { classifyLink, embedsFor, pasteSeparator, soleEmbed, splitLinks, uploadedMedia, MAX_EMBEDS_PER_MESSAGE } from '../src/utils/media.js';
 
 const embed = 'https://www.youtube-nocookie.com/embed/0MNUJMzLZIM';
 
@@ -57,6 +57,16 @@ test('a URL carried inside another URL stays one link', () => {
     'https://a.test/?https://b.test', 'https://a.test/#https://b.test', 'https://a.test/?l=https://b.test,https://c.test',
     'https://a.test/p?q=see+https://b.test', 'https://a.test/?u=https%3A%2F%2Fb.test']) {
     assert.deepEqual(links(url), [url], url);
+  }
+});
+test('only a message that is a single embeddable link hides its URL', () => {
+  const sole = text => soleEmbed(splitLinks(text))?.kind ?? null;
+  assert.equal(sole('https://youtu.be/0MNUJMzLZIM'), 'youtube');
+  assert.equal(sole('  https://a.test/x.gif \n'), 'image');
+  assert.equal(sole('https://a.test/x.mp4'), 'video');
+  for (const text of ['看 https://a.test/x.gif', 'https://a.test/x.gif.', 'https://a.test/x.gif https://a.test/y.gif',
+    'https://a.test/page', 'hello', '']) {
+    assert.equal(sole(text), null, text);
   }
 });
 test('pasting a link right after a link inserts a space', () => {

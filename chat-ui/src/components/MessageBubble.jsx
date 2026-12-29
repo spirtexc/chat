@@ -1,6 +1,6 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { authService } from '../services/auth';
-import { embedsFor, splitLinks, uploadedMedia } from '../utils/media';
+import { embedsFor, soleEmbed, splitLinks, uploadedMedia } from '../utils/media';
 import { LinkEmbed, UploadedMedia } from './MessageMedia';
 
 export default function MessageBubble({ message, isOwn, senderName }) {
@@ -10,6 +10,8 @@ export default function MessageBubble({ message, isOwn, senderName }) {
 
   const segments = useMemo(() => splitLinks(message.content), [message.content]);
   const embeds = useMemo(() => embedsFor(segments), [segments]);
+  const sole = useMemo(() => soleEmbed(segments), [segments]);
+  const [soleFailed, setSoleFailed] = useState(false);
   const fileAvailable = !!message.fileId && !message.fileMissing && !message.fileExpired;
   const fileMedia = fileAvailable ? uploadedMedia(message.fileName) : null;
 
@@ -50,6 +52,11 @@ export default function MessageBubble({ message, isOwn, senderName }) {
               </div>
             </div>
             </>
+          ) : sole && !soleFailed ? (
+            <>
+              <LinkEmbed media={sole} onFail={() => setSoleFailed(true)} />
+              <a className="media-source" href={segments.find(segment => segment.type === 'link').value} target="_blank" rel="noopener noreferrer">Open original ↗</a>
+            </>
           ) : message.content ? (
             <>
               <div className="message-text">
@@ -60,7 +67,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
                     </Fragment>
                   : segment.value)}
               </div>
-              {embeds.map((media, index) => <LinkEmbed key={`${index}:${media.src}`} media={media} />)}
+              {!sole && embeds.map((media, index) => <LinkEmbed key={`${index}:${media.src}`} media={media} />)}
             </>
           ) : (message.sendFailed ? '訊息未發送' : '')}
           {message.sendFailed && <span className="send-failed" title={message.sendError || message.error}>❗</span>}
@@ -103,6 +110,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
         }
 
         .message-text { white-space: pre-wrap; }
+        .media-source { display: block; font-size: 0.75rem; color: inherit; opacity: 0.75; text-align: right; }
         .message-link { color: inherit; text-decoration: underline; }
         .media-image, .media-video, .media-frame, .media-audio { display: block; max-width: 100%; margin: 0.5rem 0; border: 0; border-radius: 8px; }
         .media-image, .media-video { height: auto; max-height: 360px; }
