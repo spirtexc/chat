@@ -1,31 +1,7 @@
 import { useEffect, useState } from 'react';
-import { authService } from '../services/auth';
+import { loadAvatar } from '../services/avatarCache';
 import { initial } from '../utils/profile';
 import './Avatar.css';
-
-// Avatars need the Authorization header, so they are fetched once per version
-// and shown through blob URLs that last until sign-out.
-const cache = new Map();
-
-function load(userId, version) {
-  const key = `${userId}:${version}`;
-  if (!cache.has(key)) {
-    const request = authService.authorizedFetch(`/api/users/${encodeURIComponent(userId)}/avatar?v=${version}`, {
-      headers: authService.getAuthHeaders(),
-    }).then(async response => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return URL.createObjectURL(await response.blob());
-    });
-    request.catch(() => cache.delete(key));
-    cache.set(key, request);
-  }
-  return cache.get(key);
-}
-
-export function clearAvatarCache() {
-  for (const request of cache.values()) request.then(url => URL.revokeObjectURL(url), () => {});
-  cache.clear();
-}
 
 export function Avatar({ userId, profile, size = 32 }) {
   const version = profile?.avatar;
@@ -34,7 +10,7 @@ export function Avatar({ userId, profile, size = 32 }) {
   useEffect(() => {
     if (!version) return;
     let active = true;
-    load(userId, version).then(url => { if (active) setImage({ userId, version, url }); }, () => {});
+    loadAvatar(userId, version).then(url => { if (active) setImage({ userId, version, url }); }, () => {});
     return () => { active = false; };
   }, [userId, version]);
 
