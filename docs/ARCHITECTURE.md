@@ -24,7 +24,18 @@ Group creation adds the authenticated creator as the initial member. A current m
 
 ### File upload and download
 
-`uploadService.js` computes a SHA-256 digest, calls `/api/upload/init`, sends sequential raw binary chunks, and calls `/api/upload/complete`. The server verifies assembled size/hash before publishing/fsyncing bytes to the upload store. Completed files expire seven days after upload completion; download then returns `410` and message metadata marks the file `已過期`. Expiry copies file bytes to protected archive staging, which is compressed into weekly bundles and monthly bundles. Temporary upload cleanup skips active chunks/completions. Restart loses interrupted-upload state only; committed file metadata and bytes persist. Backend-confirmed missing bytes persist as unavailable status. Limits and cleanup settings are in [Operations](OPERATIONS.md).
+`uploadService.js` computes a SHA-256 digest, calls `/api/upload/init`, tries an [instant upload](API.md#instant-upload) with `/api/upload/proof`, and otherwise sends sequential raw binary chunks and calls `/api/upload/complete`. The server verifies assembled size/hash before publishing/fsyncing bytes to the upload store. Completed files expire seven days after upload completion; download then returns `410` and message metadata marks the file `已過期`. Expiry copies file bytes to protected archive staging, which is compressed into weekly bundles and monthly bundles. Temporary upload cleanup skips active chunks/completions. Restart loses interrupted-upload state only; committed file metadata and bytes persist. Backend-confirmed missing bytes persist as unavailable status. Limits and cleanup settings are in [Operations](OPERATIONS.md).
+
+### Shared file content
+
+Every send has its own `files` record; records with the same SHA-256 and size may point to one `path` in `uploads/`, named after the first upload. A record's name, extension, owner and expiry come from the record, never from the path.
+
+- After an expiry is committed, the next lifecycle pass deletes a path only when no record using it is live and every expired one has an archive copy whose checksum matches ([`releaseExpiredBytes`](../chat-server/server.js)). This also removes originals of files that expired before this behavior existed.
+- A record expiring with content that is already archived points at that copy (`archiveSource` or `archivePath`), so it has no staging file or sidecar of its own, and later weekly bundles do not repeat the bytes. Its name and dates stay in its database record.
+- Deleting or restoring an account does not touch file records. Backups copy each path once; snapshot verification accepts shared paths.
+- Duplicates stored before this change are not merged. The database schema is unchanged.
+
+**Rolling back** to an older server is safe for this data: it reads shared paths, never deletes `uploads/` files, answers `410` for expired records without reading them, and its snapshot verification uses the archive copy. It has no `/api/upload/proof`; a browser page loaded from the newer UI still uploads through `init`. Already removed originals are not recreated.
 
 Uploaded audio/video plays through `POST /api/files/:fileId/ticket` followed by ranged `GET /api/media/:fileId`. The media route sits ahead of the `/api` rate limit and storage-transaction middleware: it takes the writer lock only for its access check, so a long stream does not block writes.
 

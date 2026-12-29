@@ -4,6 +4,21 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Instant upload of files the server already has
+
+- **Status:** Needs your verification (not deployed).
+- **Request:** "使用 全站有就秒传" (site-wide instant upload when the server already has the file), then "好，做吧".
+- **Behavior:** Sending a file that any account already uploaded, and that is still live, skips the transfer. Each send is its own file with its own name, uploader and seven days; identical content is stored once.
+- **Acceptance criteria:**
+  - A skip needs the same SHA-256 and size as a file that is neither expired nor missing, plus proof of holding the whole file: SHA-256 of a random, single-use, short-lived server nonce followed by the file. A hash or file ID alone never gives access, and the old file's owner or readers prove it too.
+  - A refused, expired or failed proof falls back to an ordinary upload without losing the send. Upload quotas still apply and proofs are rate limited.
+  - An ordinary upload of stored content is also kept once. Bytes are removed only after every record using them has expired.
+  - Accepted by the owner: someone holding a file can tell that the server already has it.
+- **Implementation:** `434e208`. Contract: [API](docs/API.md#instant-upload); limits and risks: [Security](docs/SECURITY.md#instant-upload); storage and rollback: [Architecture](docs/ARCHITECTURE.md#shared-file-content).
+- **Defaults chosen by the agent (change if wrong):** nonce lifetime 2 minutes; 30 proofs per account per 10 minutes, after which files upload normally; after expiry one admin-only archive copy is kept per content and the copy in `uploads/` is deleted, including originals of files that expired before this change; files already stored twice are not merged.
+- **Verification (2026-12-29):** On the Pi at `434e208`, every server test file (including real SFTPGo), the UI tests, the UI build and an upgrade/rollback run passed. Not tried in a browser or deployed.
+- **To verify:** after deployment, send one file from two accounts: the second send should finish at once, and both should download under their own names.
+
 ### SFTP access on request
 
 - **Status:** Needs your verification (deployed 2026-12-29; SFTP not activated; independent re-review says do not activate yet, see [SFTP](docs/SFTP.md#re-review-before-activation-2026-12-29)).
@@ -17,7 +32,8 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 - **Status:** Questions
 - **Request:** "我想文件 用哈希值 存文件" (store files by their hash).
-- **Current behavior:** Chat uploads are saved as `uploads/<fileId><extension>`. The SHA-256 is recorded and checked on completion, and an identical file is reused only when the uploader can already access it ([server](chat-server/server.js)). SFTP files are stored under the names the user gives them.
+- **Current behavior:** Chat uploads are saved as `uploads/<fileId><extension>` of the first upload of that content. The SHA-256 is recorded and checked on completion, and identical content is stored once and shared by later records (`434e208`, see [Instant upload](#instant-upload-of-files-the-server-already-has)). Files are not renamed to their hash. SFTP files are stored under the names the user gives them.
+- **ClamAV scanning is still not wired in:** neither ordinary nor instant uploads are scanned.
 - **Questions:**
   1. Which files: chat uploads, SFTP files, or both?
   2. What is it for: saving space (identical content stored once), file names on disk that reveal nothing, or checking that files are not damaged?

@@ -21,6 +21,15 @@ This remains a prototype and is **not ready for public hosting**. Current source
 - **Inline media:** message text is rendered as React text and `http`/`https` anchors, never as HTML. Links with embedded credentials are not embedded; YouTube hosts are matched exactly and the video ID is validated. Uploaded image previews reuse the authorized `GET /api/files/:fileId` request (bearer header, files not public) and a blob URL that is revoked when the message is unmounted. The blob type comes from an image/video/audio allowlist, so uploaded SVG and HTML are not rendered.
 - **Media streaming:** `<video>`/`<audio>` cannot send a bearer header, so they use a random ticket in the URL, never the session token ([tickets](../chat-server/media-tickets.js)). A ticket is bound to one file and one session, lasts 10 minutes and is held in memory. Each request re-checks the session, account expiry and message visibility; only audio/video extensions are served, inline with `nosniff`. Limits: anyone who obtains the URL within its lifetime can fetch that file while the session stays valid; logout or lost access stops new requests but not a response already being sent (at most one file, 25 MiB).
 
+### Instant upload
+
+- A hash or file ID gives no access. Skipping an upload needs SHA-256 over a random nonce and the whole file; the nonce is bound to one user's upload, works once and expires after two minutes. The result is a new record owned by the caller, so [attachment access](../chat-server/message-access.js) to other records is unchanged.
+- **Accepted:** someone holding a file can learn that the server already has it (the send finishes at once), though not who sent it or where.
+- `init` answers the same for stored and unknown content. A proof request for stored content takes longer (the server hashes up to 25 MiB), so someone who knows only a hash and size could still infer its existence by timing.
+- Server hashing is bounded by one proof per upload, the existing upload quotas and 30 proof requests per account per 10 minutes. The limit is in memory and per account; several accounts multiply it.
+- Anyone who obtains a whole file can upload it under their own account, as before.
+- Uploads are **not virus scanned** (ClamAV is not wired in). Instant upload adds no new bytes, but a later scanner must cover all records sharing content.
+
 ### Profiles
 
 - `userId`, not the username, is the identity for sessions, messages, groups, DMs and file access, so a rename transfers nothing to another account. Renaming and password changes need the current password and are limited to 10 attempts per 15 minutes per account. A stolen session can still change the nickname and avatar.

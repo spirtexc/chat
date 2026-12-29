@@ -52,9 +52,10 @@ The client address is the last `X-Forwarded-For` entry when the direct peer is l
 | `GET /api/users/resolve?identifier=...` | Bearer token | Resolves an exact username or `#userId` to `{ userId, username }`; this is not prefix search. |
 | `GET /api/users/names?ids=id1,id2` | Bearer token | Returns an object mapping up to 100 comma-separated user IDs to display names. |
 | `GET /api/messages?targetId=...&targetType=...` | Bearer token | Returns history for `public`, a group (members only), or the caller's private conversation with the target ID. |
-| `POST /api/upload/init` | Bearer token | Accepts `{ filename, size, mime, hash }`; max file size 25 MiB. Limits outstanding uploads to 3 and 50 MiB per user, and 100 and 512 MiB globally. Returns `{ uploadId, exists }` or a deduplicated `{ fileId, exists: true }` when an accessible file with the same size/hash exists. |
+| `POST /api/upload/init` | Bearer token | Accepts `{ filename, size, mime, hash }`; max file size 25 MiB. Limits outstanding uploads to 3 and 50 MiB per user, and 100 and 512 MiB globally. Returns `{ uploadId, exists: false, proof: { nonce, expiresAt } }`, whether or not the content is stored. It no longer returns an existing `fileId`. |
+| `POST /api/upload/proof` | Bearer token | Accepts `{ uploadId, proof }` for [instant upload](#instant-upload). Returns `{ fileId, success: true }`, or `409` to upload the chunks instead. `403` another user's upload, `404` unknown upload, `429` over 30 requests/10 minutes per account. |
 | `POST /api/upload/chunk?uploadId=...&chunkIndex=...` | Bearer token | Sends one raw chunk (normally 1 MiB). Chunk index, expected byte length, duplicate writes, ownership, and active upload quotas are checked. |
-| `POST /api/upload/complete` | Bearer token | Accepts `{ uploadId }`; requires all chunks in order and verifies final size and SHA-256 before returning `{ fileId, success: true }`. |
+| `POST /api/upload/complete` | Bearer token | Accepts `{ uploadId }`; requires all chunks in order and verifies final size and SHA-256 before returning `{ fileId, success: true }`. Content already stored is not written again. |
 | `POST /api/files/:fileId/ticket` | Bearer token | For an accessible audio/video file, returns `{ url, expiresAt }`, where `url` is `/api/media/:fileId?ticket=...`. The ticket is valid 10 minutes (`MEDIA_TICKET_TTL_MS`), for that file and session only; at most 100 are kept per session. `403` no access, `404` unknown, `410` expired/missing, `415` not a streamable type. |
 | `GET /api/media/:fileId?ticket=...` | Media ticket | Streams inline with `Accept-Ranges`, single-range `206`, `416`, a media `Content-Type` chosen by extension and `Cache-Control: private, no-store`. Every request re-checks the ticket, session, account and file access: `401`, `403`, `410`, `415` as above. Limited to 600 requests/minute per account (invalid tickets share the 300/minute client-address budget). Does not count as account activity. |
 | `GET /api/files/:fileId` | Bearer token | Downloads as `application/octet-stream` with a sanitized attachment filename. Access is allowed to the creator or a user with access through a message attachment in a public chat, their private conversation, or a group they belong to. Completed files expire seven days after completion; expired downloads return `410 { error: "File expired" }`. |
@@ -66,6 +67,12 @@ Errors use JSON `{ error: ... }` (logout is `204`); common statuses include `400
 Username and password changes share a budget of 10 requests per 15 minutes per account (`429`), successful or not.
 
 The `user:profile` Socket.IO event `{ userId }` is broadcast to signed-in sockets when a nickname, username or avatar changes.
+
+## Instant upload
+
+`proof` is the hex SHA-256 of the `nonce` string (its 64 ASCII characters) followed by every byte of the file. The server computes the same over its own copy of a file with the upload's SHA-256 and size that is neither expired nor missing. On success the caller gets a new file record with its own name, owner and seven-day expiry; it gives no access to any other record.
+
+Each upload allows one proof, whatever the outcome, within two minutes of `init` (`UPLOAD_PROOF_TTL_MS`). After `409` or `429` the same upload still accepts chunks. The [client](../chat-ui/src/services/uploadService.js) then sends them; after a network or other error it starts a new upload, so a send is not lost. Accessible files are not exempt. A zero-byte file is proved the same way.
 
 ## Socket.IO
 
