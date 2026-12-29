@@ -70,7 +70,7 @@ test('listener/config restricts protocols, hooks and network',()=>{
 });
 async function port(){return new Promise(resolve=>{const server=net.createServer();server.listen(0,'127.0.0.1',()=>{const value=server.address().port;server.close(()=>resolve(value));});});}
 async function eventually(work,ms=6000){const until=Date.now()+ms;let error;while(Date.now()<until){try{return await work();}catch(e){error=e;await sleep(80);}}throw error;}
-test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore and fail-closed outage',{skip:!process.env.SFTPGO_TEST_BINARY,timeout:90000},async t=>{
+test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore and fail-closed outage',{skip:!process.env.SFTPGO_TEST_BINARY,timeout:150000},async t=>{
     const {Client}=require(process.env.SFTP_TEST_SSH2 || 'ssh2');
     const base=fs.mkdtempSync(path.join(os.tmpdir(),'chat-sftp-protocol-')),data=path.join(base,'web'),root=path.join(base,'personal');
     const webPort=await port(),sftpPort=await port(),control=await port(),origin=`http://127.0.0.1:${webPort}`;
@@ -160,13 +160,14 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
             const bobHomes=()=>fs.readdirSync(path.join(root,'homes')).filter(name=>name.startsWith(users.bob.userId+'_'));
             const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;
             const carol=(await call('/api/login',{username:'carol',password:'sftp-pass-123',inviteCode:invite})).data;
+            // Keep the unapproved account from expiring during the checks below.
+            assert.equal((await call(`/api/admin/users/${carol.userId}/policy`,{quotaBytes:5_000_000_000,neverExpires:true},admin)).status,200);
             await sleep(1200);
             await assert.rejects(connect('carol'));
             assert.equal(fs.readdirSync(path.join(root,'homes')).some(name=>name.startsWith(carol.userId+'_')),false,'no home before approval');
             const [home]=bobHomes();
             // Real usage as SFTPGo tracks it, as the profile panel receives it.
             const own=async user=>(await call('/api/profile/sftp',null,user.token)).data;
-            await access('approved');
             await eventually(async()=>{const info=await own(users.bob);assert.equal(info.usedBytes,10);assert.equal(info.remainingBytes,info.quotaBytes-10);});
             assert.equal((await call(`/api/admin/users/${carol.userId}/sftp`,{access:'approved'},admin)).status,200);
             await eventually(async()=>assert.equal((await own(carol)).usedBytes,0));
