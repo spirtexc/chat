@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { profileService } from '../services/profileService';
 import { LANGUAGES, getLanguage, setLanguage, useT } from '../utils/i18n';
 import { Avatar } from './Avatar';
+import { prepareAvatar } from '../utils/avatarImage';
 import './ProfilePanel.css';
 
 // One form with its own busy state and result line.
@@ -36,18 +37,6 @@ const Field = ({ label, value, onChange, ...input }) => (
   <label>{label}<input {...input} value={value} onChange={event => onChange(event.target.value)} /></label>
 );
 
-// Scales a photo to a small centred square. A GIF keeps its animation.
-async function prepareAvatar(file) {
-  if (file.type === 'image/gif') return file;
-  const bitmap = await createImageBitmap(file);
-  const side = Math.min(bitmap.width, bitmap.height);
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = Math.min(256, side);
-  canvas.getContext('2d').drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('empty')), 'image/png'));
-}
-
 export default function ProfilePanel({ userId, profile, onSaved, onInvite, onDeleted, onClose }) {
   const t = useT();
   const dialog = useRef(null);
@@ -57,6 +46,7 @@ export default function ProfilePanel({ userId, profile, onSaved, onInvite, onDel
   const [passwords, setPasswords] = useState({ current: '', next: '', repeat: '' });
   const [confirmation, setConfirmation] = useState('');
   const [avatarError, setAvatarError] = useState('');
+  const [avatarNote, setAvatarNote] = useState(''); // a text key
 
   useEffect(() => {
     if (!dialog.current.open) dialog.current.showModal();
@@ -65,16 +55,22 @@ export default function ProfilePanel({ userId, profile, onSaved, onInvite, onDel
   const changeAvatar = async event => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || avatarNote === 'avatarWorking') return;
     setAvatarError('');
+    setAvatarNote('avatarWorking');
     try {
-      let image;
-      try { image = await prepareAvatar(file); } catch { throw new Error(t('avatarUnreadable')); }
-      onSaved(await profileService.setAvatar(image));
-    } catch (error) { setAvatarError(error.message); }
+      let prepared;
+      try { prepared = await prepareAvatar(file); } catch { throw new Error(t('avatarUnreadable')); }
+      onSaved(await profileService.setAvatar(prepared.image));
+      setAvatarNote(prepared.stillFrame ? 'avatarStill' : '');
+    } catch (error) {
+      setAvatarNote('');
+      setAvatarError(error.message);
+    }
   };
   const removeAvatar = async () => {
     setAvatarError('');
+    setAvatarNote('');
     try { onSaved(await profileService.removeAvatar()); }
     catch (error) { setAvatarError(error.message); }
   };
@@ -96,6 +92,7 @@ export default function ProfilePanel({ userId, profile, onSaved, onInvite, onDel
           {profile.avatar && <button type="button" className="profile-secondary" onClick={removeAvatar}>{t('removeAvatar')}</button>}
         </div>
         <p className="profile-hint">{t('avatarHint')}</p>
+        {avatarNote && <p className="profile-hint" role="status">{t(avatarNote)}</p>}
         {avatarError && <p className="profile-error" role="alert">{avatarError}</p>}
       </section>
 

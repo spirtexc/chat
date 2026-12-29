@@ -76,7 +76,7 @@ Clicking your name and picture at the top left of the chat page opens **Edit pro
 
 | Item | Behavior |
 | --- | --- |
-| Avatar | PNG/JPEG/WebP photos are centre-cropped to at most 256×256 in the browser; a GIF is sent as is (512 KiB limit). Replaces the letter circle in messages, private chats, requests and the header. |
+| Avatar | Any accepted image is made to fit the 512 KiB server limit in the browser. PNG/JPEG/WebP photos are centre-cropped to at most 256×256. A GIF within the limit is sent unchanged; a larger animated GIF is centre-cropped, scaled to 160px or less and, if needed, thinned to fewer frames (at most 60, same total duration). Where the browser cannot decode animation (no `ImageDecoder`), only the first frame is saved and the user is told. Sources: [`avatarImage.js`](../chat-ui/src/utils/avatarImage.js), [`gif.js`](../chat-ui/src/utils/gif.js). Replaces the letter circle in messages, private chats, requests and the header. |
 | Display nickname | 1–32 characters, optional, not unique. Wherever it appears, the `@username` is shown with it. |
 | Interface language | English, 繁體中文 or 简体中文 for the chat and sign-in pages; kept per browser. The administrator console and server error messages are not translated. |
 | Change username | Needs the current password. Sign in (website and SFTP) with the new name; history, DMs, groups, files and SFTP files stay. |
