@@ -6,7 +6,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### Saved messages: send to yourself
 
-- **Status:** Needs your verification (not deployed).
+- **Status:** Needs your verification.
 - **Request:** A user may message themself, as a "saved messages / favourites" chat for notes and files; failed sends should say why.
 - **Behavior:** A private chat with yourself is labelled **Saved messages / 收藏** in the three interface languages. Text and files are sent without a message request or pending limit and only you can read them. A refused send shows its reason under the bubble, and a refused file shows its name.
 - **Acceptance criteria:**
@@ -14,12 +14,13 @@ Add an idea in your own words. You do not need to know how to code or which file
   - The chat is listed under Private after the first message and never under Message requests.
   - File access, expiry, instant upload and rate limits apply as usual; access between different users is unchanged.
 - **Implementation:** `5483aab`. Contract: [API](docs/API.md#saved-messages).
-- **Verification (2026-12-29):** On a temporary copy on the Pi, every server test file (including real SFTPGo), the UI tests and the UI build passed. Not tried in a browser or deployed.
-- **To verify:** after deployment, press **+** under Private, enter your own username, send text and a file from two tabs, reload, and switch the interface language.
+- **Verification (2026-12-29):** On a temporary copy on the Pi, every server test file (including real SFTPGo), the UI tests and the UI build passed. Not tried in a browser.
+- **Activation:** Live on the Pi since 2026-12-30.
+- **To verify:** press **+** under Private, enter your own username, send text and a file from two tabs, reload, and switch the interface language.
 
 ### Instant upload of files the server already has
 
-- **Status:** Needs your verification (not deployed).
+- **Status:** Needs your verification.
 - **Request:** "使用 全站有就秒传" (site-wide instant upload when the server already has the file), then "好，做吧".
 - **Behavior:** Sending a file that any account already uploaded, and that is still live, skips the transfer. Each send is its own file with its own name, uploader and seven days; identical content is stored once.
 - **Acceptance criteria:**
@@ -29,8 +30,9 @@ Add an idea in your own words. You do not need to know how to code or which file
   - Accepted by the owner: someone holding a file can tell that the server already has it.
 - **Implementation:** `434e208`. Contract: [API](docs/API.md#instant-upload); limits and risks: [Security](docs/SECURITY.md#instant-upload); storage and rollback: [Architecture](docs/ARCHITECTURE.md#shared-file-content).
 - **Defaults chosen by the agent (change if wrong):** nonce lifetime 2 minutes; 30 proofs per account per 10 minutes, after which files upload normally; after expiry one admin-only archive copy is kept per content and the copy in `uploads/` is deleted, including originals of files that expired before this change; files already stored twice are not merged.
-- **Verification (2026-12-29):** On the Pi at `434e208`, every server test file (including real SFTPGo), the UI tests, the UI build and an upgrade/rollback run passed. Not tried in a browser or deployed.
-- **To verify:** after deployment, send one file from two accounts: the second send should finish at once, and both should download under their own names.
+- **Verification (2026-12-29):** On the Pi at `434e208`, every server test file (including real SFTPGo), the UI tests, the UI build and an upgrade/rollback run passed. Not tried in a browser.
+- **Activation:** Live on the Pi since 2026-12-29.
+- **To verify:** send one file from two accounts: the second send should finish at once, and both should download under their own names.
 
 ### SFTP access on request
 
