@@ -58,7 +58,7 @@ Run on the Raspberry Pi (Node 24.21.0) at `d84c997`, in a temporary worktree wit
 
 | Files | Result |
 | --- | --- |
-| `authorization`, `backup-policy`, `lifecycle`, `media-stream`, `media-tickets`, `message-access`, `operations`, `persistence`, `profile-validation`, `profile`, `rate-limit-server`, `rate-limit`, `realtime`, `security`, `sftp-access`, `sftp-gateway` (`*.test.js`) | 75 tests passed, 0 failed, 0 skipped |
+| `authorization`, `backup-policy`, `lifecycle`, `media-stream`, `media-tickets`, `message-access`, `operations`, `persistence`, `profile-validation`, `profile`, `rate-limit-server`, `rate-limit`, `realtime`, `security`, `sftp-access`, `sftp-gateway` (`*.test.js`) | 72 tests passed, 0 failed, 0 skipped |
 | `sftp-hardening`, `sftp`, `static-ui`, `storage`, `writer-lock` (`*.test.js`) | **No result** |
 | `chat-ui` tests and `npm run build` | **Not run** |
 
