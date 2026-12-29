@@ -4,6 +4,13 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### SFTP security fixes
+
+- **Status:** Needs your verification (SFTP is not activated).
+- **Request:** Fix the findings of the SFTP security review.
+- **Implementation:** `ce3b2b1`, `950a81e`, `528ce32`, `3009a7d`.
+- **Still needed before activation:** the real SFTPGo protocol test, an independent re-review and an owner check. Remaining limits are in [SFTP](docs/SFTP.md).
+
 ### Edit profile panel
 
 - **Status:** Needs your verification

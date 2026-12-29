@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- SFTP hardening from the independent review: slow uploads and restarts no longer stop it, it no longer copies the whole chat database per request, sign-in floods and idle connections are limited, and a wrong data directory can no longer delete personal files. SFTP is still not activated. Needs a backend restart. Commits: `ce3b2b1`, `950a81e`, `528ce32`, `3009a7d`.
+
 - Large avatar pictures are now shrunk automatically instead of being refused. Animated GIFs stay animated (smaller, sometimes with fewer frames); if a browser cannot do that, the first frame is saved and you are told. Needs a UI rebuild. Commit: `9e0c353`.
 
 - Click your name at the top left to edit your profile: nickname, avatar picture, username, password, interface language (English, 繁體中文, 简体中文), invitations and account deletion (now asks you to type your username). Needs a UI rebuild, a backend restart and, if SFTP runs, a supervisor restart. Commits: `dca7d08`, `d0a6d73`, `0e294f3`, `ed2f4fb`.
