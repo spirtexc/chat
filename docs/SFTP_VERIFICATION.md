@@ -37,3 +37,17 @@ Not an activation/release or independent security sign-off. Production listeners
 - Physical deletion cannot be guaranteed while the host/supervisor is stopped, storage rejects deletion, or backend authority cannot confirm the current deadline. Access fails closed, known revocations retry, uncertain bytes remain inaccessible. No retention/archive is deliberately created. See [exact semantics/setup](SFTP.md).
 - Files modified outside SFTPGo are unsupported and can invalidate tracked logical usage; capacity is not a physical disk reservation. Service usage not yet sampled is unavailable, not zero.
 - Initial attempt used wrong-architecture upstream x86_64 binary and failed startup; the later real protocol passes use native ARM64. Early startup/template and test-harness failures were fixed and rerun, not counted as passes.
+
+## Hardening after the security review (snapshot 2026-12-29)
+
+Run on the Raspberry Pi (Linux ARM64, Node 24.21.0) in a temporary worktree with temporary data, each `chat-server/*.test.js` file on its own: 100 tests, 99 passed, 0 failed, 1 skipped (the real-SFTPGo protocol test; no binary was supplied, so its updated assertions have **not** run). `sftp-hardening.test.js` uses `fake-sftpgo.js`, not SFTPGo.
+
+Against the previous sources (`33cbf68`) with the new tests, all 5 hardening tests, 3 gateway limit tests and the registry hold test failed.
+
+| Backend-only measurement (median) | 20,000 messages before → after | 50,000 messages before → after |
+| --- | --- | --- |
+| `begin` + `finish` | 406 → 5 ms | 1035 → 4 ms |
+| Idle `tick` | 206 → 3 ms | 513 → 2 ms |
+| One ordinary website request (unchanged) | 204 → 205 ms | 518 → 517 ms |
+
+An SFTP `stat` through the gateway with 50,000 messages took a median of 52 ms.
