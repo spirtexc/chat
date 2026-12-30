@@ -430,6 +430,7 @@ function App() {
 
         .top-bar {
           height: 64px;
+          flex-shrink: 0;
           border-bottom: 1px solid var(--bg-tertiary);
           display: flex;
           justify-content: space-between;

@@ -114,7 +114,8 @@ export default function ChatWindow({ activeChat, messages, currentUser, profiles
           flex: 1;
           display: flex;
           flex-direction: column;
-          height: 100%;
+          /* Fill what the top bar leaves; a 100% height pushed it off a phone screen. */
+          min-height: 0;
           min-width: 0;
           background: var(--bg-primary);
           position: relative;
@@ -128,6 +129,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, profiles
 
         .chat-header {
           height: 64px;
+          flex-shrink: 0;
           border-bottom: 1px solid var(--bg-tertiary);
           display: flex;
           align-items: center;
