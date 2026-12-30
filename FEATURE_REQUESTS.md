@@ -11,7 +11,7 @@ Status: **Needs your verification**
 - Request: phone screenshots; "第一次打开网页时 chatbox 被 link 盖住一半" (the message box is half covered when the page first opens).
 - Behavior: on first load the message box is fully visible, and the top bar stays on screen after the keyboard opens and closes.
 - Cause: the chat window took the full height under the top bar, so the page was one top bar taller than the screen.
-- Not deployed yet. To verify after deploying: open the site on the phone, check the whole message box shows, then open and close the keyboard.
+- Deployed to the public server 2026-12-30 (web files rebuilt, no restart; the served page and assets answer 200). To verify: open the site on the phone, check the whole message box shows, then open and close the keyboard.
 
 ### SFTP on the public server, backups by the admin rule
 
