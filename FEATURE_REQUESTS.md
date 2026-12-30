@@ -4,6 +4,15 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Message box cut off and top bar lost on phones
+
+Status: **Needs your verification**
+
+- Request: phone screenshots; "第一次打开网页时 chatbox 被 link 盖住一半" (the message box is half covered when the page first opens).
+- Behavior: on first load the message box is fully visible, and the top bar stays on screen after the keyboard opens and closes.
+- Cause: the chat window took the full height under the top bar, so the page was one top bar taller than the screen.
+- Not deployed yet. To verify after deploying: open the site on the phone, check the whole message box shows, then open and close the keyboard.
+
 ### SFTP on the public server, backups by the admin rule
 
 Status: **Needs your verification**

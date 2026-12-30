@@ -4,6 +4,8 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
+- Phones: the message box is no longer cut off when the page opens, and the top bar with your name and Logout no longer disappears after typing. Needs the interface to be rebuilt on the server. Commit: `d413cf8`.
+
 Since 2026-12-30 the site runs on a public HTTPS server (administration stays private) with daily pulled backups. Setup: [deploy/vm](deploy/vm/README.md).
 
 - SFTP is on for approved accounts, over the private network only, with its own account and a 10 GB space. Admin backups now work on the public server, and the second copy follows the count set in Storage & maintenance. Commit: `15a5847`.
