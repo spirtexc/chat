@@ -96,5 +96,5 @@ browser -> chat server -> Pi agent -> NVIDIA NIM
   redirect, before the name is looked up. `web.js` also checks and pins every
   address. The list is `agent/sites.json`; changes are appended to
   `archive/agent/site-changes.jsonl`.
-- Data under `CHAT_DATA_DIR`: `logs/events.log*` (rotated), `agent/memory/`,
+- Data under `CHAT_DATA_DIR`: `logs/events.log*` (rotated), `agent/memory/`, `agent/memory_admin_spi.md`,
   `archive/agent/private-reads.jsonl*` (backed up with the archive).

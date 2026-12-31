@@ -373,6 +373,40 @@ test('the administrator agent: access, switch, records and untrusted requests fo
     assert.equal(status.reads.length, 1, 'the record survives a restart');
 });
 
+test('admin memory: kept across restarts, listed and deleted by code, never from private questions or for the bot', async t => {
+    const s = await start(t);
+    const alice = await s.register('alice'), bob = await s.register('bob'), carol = await s.register('carol');
+    await alice.send('private', bob.userId, 'PRIVATE-PAYLOAD-9');
+    const file = path.join(s.dataDir, 'agent', 'memory_admin_spi.md');
+    const stored = () => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+    s.fake.plan = () => ({ text: 'ok' });
+    await s.ask('REMEMBER-ONE');
+    await s.ask('REMEMBER-TWO');
+    s.fake.plan = callThen([['read_private_messages', { user: 'alice' }]], 'she wrote PRIVATE-PAYLOAD-9');
+    await s.ask('SWITCHED-ON question', true);
+    assert.ok(stored().includes('REMEMBER-ONE') && !stored().includes('PRIVATE-PAYLOAD') && !stored().includes('SWITCHED-ON'));
+
+    s.fake.plan = () => ({ text: 'ok' });
+    await s.restart();
+    s.admin = (await s.api('/api/admin/login', { body: { username: ADMIN.ADMIN_USERNAME, password: ADMIN.ADMIN_PASSWORD } })).data.token;
+    const ask = async question => (await s.api('/api/admin/agent/ask', { token: s.admin, body: { question } })).data.answer;
+    s.fake.requests.length = 0;
+    assert.match(await ask('/memory'), /#2 REMEMBER-TWO → ok\n#1 REMEMBER-ONE/);
+    assert.match(await ask('/memory delete 1'), /#1/);
+    assert.equal(s.fake.requests.length, 0, 'no model call');
+    await ask('what do you know');
+    const prompt = flat(s.fake.requests[0].body);
+    assert.ok(prompt.includes('REMEMBER-TWO') && !prompt.includes('REMEMBER-ONE') && !prompt.includes('/memory'));
+    s.fake.requests.length = 0;
+    const again = (await s.api('/api/login', { body: { username: 'carol', password: carol.password } })).data;
+    const client = ioClient(s.url, { auth: { token: again.token }, transports: ['websocket'], reconnection: false });
+    t.after(() => client.close());
+    await new Promise((resolve, reject) => { client.once('connect', resolve); client.once('connect_error', reject); });
+    await client.timeout(5000).emitWithAck('message:send', { senderId: carol.userId, targetType: 'private', targetId: s.bot, content: 'what does the admin remember' });
+    await until(() => s.fake.requests.length, 'a model request');
+    assert.ok(!flat(s.fake.requests.at(-1).body).includes('REMEMBER'), 'the bot never sees it');
+});
+
 test('images: only from the same conversation, and private ones are recorded', async t => {
     const s = await start(t);
     const alice = await s.register('alice'), bob = await s.register('bob');

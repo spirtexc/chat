@@ -91,6 +91,7 @@ export default function AdminAgent({ request, reminders, pending, onRefresh }) {
     </section>}
     <section className="admin-panel">
       <h2>Agent chat</h2>
+      <p className="admin-muted">The agent remembers questions asked with the private chat switch off. Type /memory to list what it keeps, or /memory delete 3.</p>
       {!status ? <p role="status">Loading…</p> : <>
         {!status.enabled && <p className="admin-alert">The agent is off. {status.reason}</p>}
         {status.enabled && <p className="admin-muted">Model {status.model}. Web search {status.web.search ? 'available' : 'unavailable'}. Questions and the data the agent reads leave this server and may be recorded by NVIDIA; web requests to approved sites also leave it.</p>}
@@ -106,9 +107,9 @@ export default function AdminAgent({ request, reminders, pending, onRefresh }) {
           <li ref={end} aria-hidden="true" />
         </ol>
         <form className="admin-form" onSubmit={ask}>
-          <label>Question<textarea required rows="3" maxLength="2000" value={question} disabled={!status.enabled || !!waiting} onChange={event => setQuestion(event.target.value)} /></label>
+          <label>Question<textarea required rows="3" maxLength="2000" value={question} disabled={!!waiting} onChange={event => setQuestion(event.target.value)} /></label>
           <label className="admin-checkbox"><input type="checkbox" role="switch" checked={privateAccess} disabled={!status.enabled || !!waiting} onChange={event => setPrivateAccess(event.target.checked)} />Allow reading private chats for this question (recorded)</label>
-          <button type="submit" disabled={!status.enabled || !!waiting || !question.trim()}>{waiting ? 'Waiting…' : 'Ask'}</button>
+          <button type="submit" disabled={!!waiting || !question.trim()}>{waiting ? 'Waiting…' : 'Ask'}</button>
         </form>
       </>}
     </section>

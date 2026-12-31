@@ -165,7 +165,12 @@ Limits that remain:
   or another member's message that repeated the content is not hidden.
 - A username typed in the wrong field (for example a password with only letters
   and digits) can appear in the failed-sign-in log as the username.
-- Memory and the event log are plain files in the data area.
+- Memory and the event log are plain files in the data area. Full memories are
+  sent to NVIDIA to be summarised; a summary is model output built from untrusted
+  text and can carry an injected instruction forward until deleted or expired.
+- The administrator memory keeps account and log facts from earlier answers. A
+  later question with web access can see them and, on approved sites, send them in
+  a query. Nothing from a private-switch question is written to it.
 - Address checks (`agent/web.js`) and the site list are tested. `npm audit` reports older vulnerabilities in existing
   server dependencies (body-parser, engine.io, ws, socket.io-adapter, semver);
   they are not from the agent packages and are not fixed here.

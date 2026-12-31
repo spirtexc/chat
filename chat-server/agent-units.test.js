@@ -188,3 +188,55 @@ test('site list: exact hosts, default no, every redirect hop, bounded', async t 
     assert.equal(sites.list().pending.length, 50, 'overall');
     assert.deepEqual(createSites(files).list().approved.map(item => item.host).sort(), ['example.com', 'start.test']);
 });
+
+test('memory compaction: summary, fallback, deletion meanwhile, retention and accounts', async t => {
+    const directory = temporary(t);
+    let answer = () => 'SUMMARY-TEXT', oldest = 0, calls = [];
+    const memory = createMemory(directory, { maxBytes: 700, cutoff: () => oldest, compact: async text => { calls.push(text); return answer(); } });
+    const add = (n, userId = 'u1', id = 'g1') => memory.append('group', id, { at: 1000 + n, userId, speaker: userId, question: `Q${n} ${'x'.repeat(120)}`,
+        answer: 'a', message: `m${n}`, reply: `r${n}` });
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+    for (let n = 1; n <= 5; n++) add(n, n === 1 ? 'u2' : 'u1');
+    await settle();
+    let list = memory.entries('group', 'g1');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].includes('Q1 ') && !calls[0].includes('Q5 '));
+    assert.deepEqual([list[0].userId, list[0].number, list[0].at], ['summary', 6, 1001]);
+    assert.ok(list.at(-1).body.includes('Q5 '), 'recent ones stay word for word');
+
+    // Deleting the summary hides what it was made from.
+    assert.deepEqual(memory.remove('group', 'g1', 6, 6), [6]);
+    assert.ok(['m1', 'r1', 'm2'].every(id => memory.state('group', 'g1').hidden.includes(id)));
+
+    // Something deleted while the model is writing: the summary is not kept.
+    answer = () => { memory.remove('group', 'g2', 1, 1); return 'STALE'; };
+    for (let n = 1; n <= 5; n++) add(n, 'u1', 'g2');
+    await settle();
+    assert.ok(!memory.read('group', 'g2').includes('STALE') && !memory.read('group', 'g2').includes('Q1 '));
+
+    // No summary available: the oldest go and the file is bounded.
+    answer = () => null;
+    for (let n = 1; n <= 8; n++) add(n, 'u1', 'g3');
+    await settle();
+    assert.ok(fs.statSync(path.join(directory, 'group', 'g3.md')).size <= 700);
+    assert.ok(memory.read('group', 'g3').includes('Q8 '));
+
+    // A summary goes with any account it drew on, and with its oldest source.
+    answer = () => 'SUMMARY-TEXT';
+    for (let n = 1; n <= 5; n++) add(n, n === 1 ? 'u2' : 'u1', 'g4');
+    for (let n = 1; n <= 5; n++) add(n, 'u1', 'g5');
+    await settle();
+    assert.ok(memory.read('group', 'g4').includes('SUMMARY-TEXT'));
+    memory.removeUser('u2');
+    assert.ok(!memory.read('group', 'g4').includes('SUMMARY-TEXT'));
+    oldest = 1002;
+    assert.ok(!memory.read('group', 'g5').includes('SUMMARY-TEXT'));
+});
+
+test('summaries come last in the request limit', () => {
+    const budget = createBudget({ now: () => 0 });
+    const take = (kind, count) => Array.from({ length: count }, () => budget.take(kind)).filter(Boolean).length;
+    assert.equal(take('background', 40), 15);
+    assert.equal(take('bot', 40), 15);
+    assert.equal(take('admin', 40), 10);
+});

@@ -8,7 +8,9 @@ function createBudget({ perMinute = 40, reserve = 10, windowMs = 60_000, now = D
             const time = now();
             used = used.filter(entry => entry.time > time - windowMs);
             if (used.length >= perMinute) return false;
-            if (kind === 'bot' && used.filter(entry => entry.kind === 'bot').length >= Math.max(0, perMinute - reserve)) return false;
+            if (kind !== 'admin' && used.filter(entry => entry.kind !== 'admin').length >= Math.max(0, perMinute - reserve)) return false;
+            // Summaries come last: only while half of the bot's share is unused.
+            if (kind === 'background' && used.length >= (perMinute - reserve) / 2) return false;
             used.push({ time, kind });
             return true;
         },

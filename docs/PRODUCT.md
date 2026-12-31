@@ -144,8 +144,18 @@ the admin page says why, and chat is unchanged. Source: `chat-server/agent/`.
   member does the same with `@agent /memory` (our default). A removed exchange
   also leaves the bot's recent-message context; chat history is not deleted.
   Public has no memory.
-- Memory: one file per private-chat user and per group, none for public, 8 KB,
-  removed with the account or group and past message retention; not backed up.
+- Memory: one file per private-chat user and per group (none for public), and
+  `agent/memory_admin_spi.md` for the administrator agent, which the bot never
+  reads. 8 KB each, removed with the account or group and past message retention;
+  not backed up.
+- A full memory is compacted: older entries become one model-written summary, a
+  numbered entry that `/memory` lists and can delete; recent ones stay word for
+  word. Summaries run one at a time after replies, only while little of the limit
+  is used. Without a model or on failure the oldest entries are dropped instead.
+  A summary expires with its oldest source.
+- The administrator agent remembers questions asked with the private chat switch
+  off (never anything from a switched-on question). `/memory` and `/memory delete`
+  work in its chat, also without a model.
 - The name `agent` is reserved. The account cannot sign in, never expires and
   needs no message request.
 - Limits: 40 model requests a minute, 10 kept for the administrator, 5 per user.

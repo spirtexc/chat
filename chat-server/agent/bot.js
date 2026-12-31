@@ -4,6 +4,7 @@
 const crypto = require('node:crypto');
 const { webTools } = require('./tools');
 const { urlsIn } = require('./web');
+const { parseCommand: parseMemory, runCommand } = require('./memory-commands');
 
 const NAME = 'agent';
 const MENTION = /(^|[^A-Za-z0-9_.-])@agent(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/i;
@@ -16,18 +17,9 @@ const TOO_MANY = '請求太頻繁，請稍後再試。(Too many requests. Please
 const siteNotice = ({ host, status }) => status === 'denied' ? `（管理員不允許網站 ${host}。The administrator does not allow ${host}.）`
     : `（網站 ${host} 需要管理員批准。The site ${host} needs administrator approval.）`;
 
-const PAGE = 10;
-const HELP = '指令：/memory 查看記憶，/memory delete 3（或 2-4）刪除。(Commands: /memory, /memory delete 3 or 2-4.)';
-
-// The memory commands. In a group the mention is taken out first.
-function parseCommand(content, group = false) {
-    const text = (group ? String(content).replace(new RegExp(MENTION.source, 'gi'), '$1') : String(content)).trim();
-    if (!/^\/memory(\s|$)/i.test(text)) return null;
-    const rest = text.slice('/memory'.length).trim();
-    if (/^\d{0,4}$/.test(rest)) return { type: 'list', page: Number(rest) || 1 };
-    const found = /^(?:delete|删除|刪除)\s*(\d{1,9})(?:\s*-\s*(\d{1,9}))?$/i.exec(rest);
-    return found ? { type: 'delete', from: Number(found[1]), to: Number(found[2] || found[1]) } : { type: 'help' };
-}
+// In a group the mention is taken out first.
+const parseCommand = (content, group = false) =>
+    parseMemory(group ? String(content).replace(new RegExp(MENTION.source, 'gi'), '$1') : content);
 
 const shorten = text => [...String(text || '')].slice(0, MESSAGE_CHARS).join('');
 
@@ -136,32 +128,6 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
         }, { command: stale });
     }
 
-    // Handled by the server alone: no model, no model limit. The memory is that
-    // of the conversation the command came from, never one that is named.
-    function runCommand(command, trigger) {
-        const identity = memoryOf(trigger);
-        const preview = (text, length) => [...text.replace(/\s+/g, ' ').trim()].slice(0, length).join('');
-        try {
-            if (!identity) return '公屏沒有記憶。(The public chat has no memory.)';
-            if (command.type === 'help') return HELP;
-            if (command.type === 'delete') {
-                const removed = memory.remove(...identity, command.from, command.to);
-                return removed.length ? `已刪除 ${removed.map(number => `#${number}`).join(' ')}。(Deleted.)` : '沒有這個編號。(No entry with that number.)';
-            }
-            const all = memory.entries(...identity).reverse();
-            if (!all.length) return '目前沒有記憶。(Nothing is remembered.)';
-            const pages = Math.ceil(all.length / PAGE), page = Math.min(command.page, pages);
-            const lines = all.slice((page - 1) * PAGE, page * PAGE).map(entry => {
-                const [question, answer = ''] = entry.body.split('\n**agent:** ');
-                return `#${entry.number} ${preview(question.replace(/^\*\*[^\n]*?:\*\* /, ''), 60)} → ${preview(answer, 40)}`;
-            });
-            return [`記憶 (Memory) ${page}/${pages}`, ...lines, HELP].join('\n');
-        } catch {
-            console.error('[AGENT] Memory command failed');
-            return '記憶指令失敗，請稍後再試。(The memory command failed.)';
-        }
-    }
-
     function pump() {
         while (active < 2 && queue.length) {
             active += 1;
@@ -178,7 +144,8 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
             const command = parseCommand(trigger.content, trigger.targetType !== 'private');
             if (command) {
                 // Applied at once, so anything after it already sees the change.
-                const text = runCommand(command, trigger);
+                const identity = memoryOf(trigger);
+                const text = identity ? runCommand(memory, identity, command) : '公屏沒有記憶。(The public chat has no memory.)';
                 const times = (commanded.get(trigger.senderId) || []).filter(time => time > now() - 60_000);
                 if (times.length >= 20) return;
                 commanded.set(trigger.senderId, [...times, now()]);
