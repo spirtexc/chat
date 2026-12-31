@@ -11,8 +11,10 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is still in Questions; open question 5 decides whether this replaces it.
 - **Your answers (2026-12-31):** "给 admin 然后 agent 用 pi hardenss 的 agent 他是来帮我管理 log 和 我可以调查用户": for the administrator only, built on the Pi agent harness (read as the [pi-mono](https://github.com/earendil-works/pi) coding agent, not the Raspberry Pi; to be confirmed), to help manage logs and to investigate users.
 - **Current data (source inspection):** the server has nginx access logs and per-port connection logs (30 days); the application's own log lines name no user, so they cannot link an event or IP address to an account.
+- **Decided (2026-12-31):** "默认不看用户讯息 除非我强调要看chat内容": by default the agent does not read user messages; it may only when the administrator explicitly asks to see chat content.
+- **Proposed, not yet confirmed:** enforce this in the server, not only in the agent's instructions: an admin switch, off by default and valid for one question, without which the agent has no tool that returns message content; each such read is recorded.
 - **Open questions (recommended answer in brackets):**
-  1. When investigating a user, may it read account details and activity only, or also message and file content, including private chats? May that content be sent to the model provider?
+  1. Is the switch above how you want to ask for chat content, or should saying so in the chat be enough? Does it include private chats and files? Content read this way is sent to the model provider. [switch; private chats included, file contents not]
   2. For logs, may it only read, search and summarize, or also delete or change things? [read only]
   3. Which model and provider should Pi use, and is there a monthly cost limit?
   4. Where do you use it and where does it run? [a chat page inside the admin page, running on the public server, private network only]
