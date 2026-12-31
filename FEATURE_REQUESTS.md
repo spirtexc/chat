@@ -4,6 +4,18 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Beta users: staged rollout
+
+- **Status:** Questions
+- **Request (2026-12-31):** "分批上线 用户 admin上一个beta tap 挑到的用户会是beta": roll out in stages; the admin page gets a Beta tab, and the users picked there are beta users.
+- **Questions:**
+  1. Which features are beta-only first: only the chat bot `agent` (@ in public, group and private chat, and `/memory`)? Proposed: yes, and the administrator's own Agent tab is unaffected.
+  2. What does a non-beta user get when they @ `agent`? Proposed: a short fixed notice that it is not open to them yet, without a model call.
+  3. In public and group chats, may non-beta users see the replies a beta user asked for? Proposed: yes, they are ordinary messages.
+  4. One Beta list for all future features, or a separate list per feature? Proposed: one list.
+- **Progress:** Not started.
+- **Commit:** Not committed.
+
 ### Agent features
 
 - **Status:** Needs your verification
