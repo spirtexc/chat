@@ -4,6 +4,21 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Agent features
+
+- **Status:** Questions
+- **Request (2026-12-31):** "我要搞agent相关的" (I want to work on agent-related things), on branch `agent`.
+- **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is still in Questions; answer 1 decides whether this is the same feature.
+- **Questions:**
+  1. What should the agent do, and for whom? (a) a bot chat users talk to, (b) an assistant for the administrator on the admin page, such as the earlier OpenClaw chat, (c) a background helper that works by itself, such as moderation or health checks, (d) something else. Give one example of what you would ask it and what you expect back.
+  2. Where should it run (the public server, the Pi, another machine) and which model or provider (an existing OpenClaw setup, Claude, another API, a local model)? Is there a monthly cost limit?
+  3. What may it read (only messages sent to it, group or public history, private chats, uploaded files), and may that content be sent to an outside model provider?
+  4. What may it change? Only reply, or also act (send or delete messages, manage accounts or invitations, run commands on a server)? Which actions need your confirmation first?
+  5. Who may use it: only you, chosen users or groups, or everyone?
+- **Your answers:** Pending.
+- **Progress / blocker:** Waiting for answers; nothing is implemented. No Workboard card: card tools were not available in this session.
+- **Commit / release:** No implementation commit; not released.
+
 ### Admin page name
 
 Status: **Needs your verification**
