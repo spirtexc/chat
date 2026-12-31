@@ -4,6 +4,14 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Admin page name
+
+Status: **Needs your verification**
+
+- Request: "admin 叫 spichat admin".
+- Behavior: on `/admin` the tab title is `spichat admin`, and the sign-in label and sidebar name say the same; other pages stay `spichat`.
+- Commit `9f629eb`, not deployed yet. To verify after deploying: open the admin page and check the tab, sign-in screen and sidebar.
+
 ### Browser tab name and icon
 
 Status: **Needs your verification**
