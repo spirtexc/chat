@@ -10,7 +10,7 @@ Status: **Needs your verification**
 
 - Request: "admin 叫 spichat admin".
 - Behavior: on `/admin` the tab title is `spichat admin`, and the sign-in label and sidebar name say the same; other pages stay `spichat`.
-- Commit `9f629eb`, not deployed yet. To verify after deploying: open the admin page and check the tab, sign-in screen and sidebar.
+- Commit `9f629eb`, deployed to the public server 2026-12-31. To verify: open the admin page and check the tab, sign-in screen and sidebar.
 
 ### Browser tab name and icon
 
@@ -18,7 +18,7 @@ Status: **Needs your verification**
 
 - Request: screenshot of the tab; "改图标 chat ui 改成 spichat".
 - Behavior: the tab title is `spichat` and the icon is an indigo S-shaped chat bubble on a dark rounded square (the second of six drafts, chosen by the user; redrawn as SVG).
-- Commits `02f2424`, `f995ebe`; not deployed yet. To verify after deploying: reload the site and look at the tab.
+- Commits `02f2424`, `f995ebe`; deployed to the public server 2026-12-31. To verify: reload the site and look at the tab.
 
 ### Message box cut off and top bar lost on phones
 

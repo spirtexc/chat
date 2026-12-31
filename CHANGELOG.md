@@ -4,9 +4,9 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
-- The admin page is called spichat admin, in the browser tab and on the page. Needs the interface to be rebuilt on the server. Commit: `9f629eb`.
+- The admin page is called spichat admin, in the browser tab and on the page. On the public server since 2026-12-31. Commit: `9f629eb`.
 
-- The browser tab is now called spichat and has an S-shaped chat bubble icon. Needs the interface to be rebuilt on the server. Commits: `02f2424`, `f995ebe`.
+- The browser tab is now called spichat and has an S-shaped chat bubble icon. On the public server since 2026-12-31. Commits: `02f2424`, `f995ebe`.
 
 - Phones: the message box is no longer cut off when the page opens, and the top bar with your name and Logout no longer disappears after typing. On the public server since 2026-12-30. Commit: `d413cf8`.
 
