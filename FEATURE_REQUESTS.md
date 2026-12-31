@@ -6,7 +6,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### Agent features
 
-- **Status:** Questions
+- **Status:** In progress
 - **Request (2026-12-31):** "我要搞agent相关的" (I want to work on agent-related things), on branch `agent`.
 - **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is replaced by this request (2026-12-31).
 - **Your answers (2026-12-31):** "给 admin 然后 agent 用 pi hardenss 的 agent 他是来帮我管理 log 和 我可以调查用户": for the administrator only, built on the Pi agent harness (read as the [pi-mono](https://github.com/earendil-works/pi) coding agent, not the Raspberry Pi; to be confirmed), to help manage logs and to investigate users.
@@ -21,12 +21,21 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Design constraint proposed by the agent:** the user-facing bot is a separate session with none of the administrator tools (no logs, no user lookup, no other people's chats), so a user cannot talk it into revealing them.
 - **Model access (2026-12-31):** "我用的是nim 40rpm": the NVIDIA API (NIM, build.nvidia.com) at 40 requests per minute, not OpenRouter. Proposed model: `nvidia/nemotron-3-super-120b-a12b`; tool calling on this endpoint is not yet verified. The 40 requests are shared by the bot and the administrator agent, so the bot needs a per-user limit that leaves room for the administrator.
 - **Privacy risk, to be stated to the owner:** the free endpoint is a trial service, reported as not for production use or personal data, and NVIDIA's model page says input and output are recorded to improve its products. Private chats read with the switch on, and messages sent to the bot, would be recorded. The trial terms themselves were not read.
-- **Open questions (recommended answer in brackets):**
-  1. In public or a group, does the bot see only the `@` message or also recent messages? [also the last 20]
-  2. "开group也可": may the bot be added to groups and answer `@` there, or also create groups itself? [added and `@` only]
-  3. Bot name used for `@`? [`agent`, reserved so no user can register it]
-  4. Log reminders: shown in the admin chat tab, for server errors, repeated failed logins, backup failures and low disk? [yes; needs added logging for user and IP]
-- **Progress / blocker:** Waiting for answers; nothing is implemented. No Workboard card: card tools were not available in this session.
+- **Final answer (2026-12-31):** "用 NIM，按建议": accepts NIM with its recording of private content, and every recommended default.
+- **Behavior summary:**
+  - *Administrator agent:* a chat in the admin page replaces the OpenClaw agent page. Built on the Pi agent harness with NVIDIA NIM `nvidia/nemotron-3-super-120b-a12b`. It only reads: logs, account details and activity, and whom a user has been in contact with. A switch, off by default and valid for one question, lets it read private chat messages (not file contents); every such read is recorded.
+  - *Reminders:* the agent page shows what needs handling (server errors, repeated failed logins, failed backups, low disk), with a count in the navigation. These checks need no model call.
+  - *Chat bot `agent`:* users message it privately (no message request or pending limit), `@agent` it in the public channel, or add it to a group and `@agent` there. It sees that message and up to 20 earlier ones of the same conversation, has no tools, and never answers itself. The name cannot be registered or taken by renaming.
+  - *Notice:* the chat page tells users that messages to the bot, and private chats the administrator's agent reads, are sent to NVIDIA and recorded.
+  - *Limits:* 40 model requests a minute in total, with a share kept for the administrator and a per-user limit for the bot. Without an API key both are off and say so; chat works as before.
+- **Acceptance criteria:**
+  - Agent routes need administrator authentication; ordinary users get no administrator data.
+  - With the switch off no tool can return message content, whatever the prompt says.
+  - The bot cannot reach logs, user lookup or other conversations.
+  - Failed logins are logged with username and IP; passwords, tokens and message text never appear in logs.
+  - The API key comes from server configuration only and reaches neither the browser, the logs nor Git.
+  - Tests cover these with a fake model; the existing tests, component lint and the frontend build pass.
+- **Progress / blocker:** Implementation started. A real call to NIM, including tool calling, needs the owner's key on the server. No Workboard card: card tools were not available in this session.
 - **Commit / release:** No implementation commit; not released.
 
 ### Admin page name
