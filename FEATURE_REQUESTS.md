@@ -9,8 +9,8 @@ Add an idea in your own words. You do not need to know how to code or which file
 Status: **Needs your verification**
 
 - Request: screenshot of the tab; "改图标 chat ui 改成 spichat".
-- Behavior: the tab title is `spichat` and the icon is a white chat bubble on indigo.
-- Commit `02f2424`, not deployed yet. To verify after deploying: reload the site and look at the tab.
+- Behavior: the tab title is `spichat` and the icon is an indigo S-shaped chat bubble on a dark rounded square (the second of six drafts, chosen by the user; redrawn as SVG).
+- Commits `02f2424`, `f995ebe`; not deployed yet. To verify after deploying: reload the site and look at the tab.
 
 ### Message box cut off and top bar lost on phones
 

@@ -4,7 +4,7 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
-- The browser tab is now called spichat and has a chat bubble icon. Needs the interface to be rebuilt on the server. Commit: `02f2424`.
+- The browser tab is now called spichat and has an S-shaped chat bubble icon. Needs the interface to be rebuilt on the server. Commits: `02f2424`, `f995ebe`.
 
 - Phones: the message box is no longer cut off when the page opens, and the top bar with your name and Logout no longer disappears after typing. On the public server since 2026-12-30. Commit: `d413cf8`.
 
