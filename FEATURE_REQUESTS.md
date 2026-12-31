@@ -23,7 +23,6 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Privacy risk, to be stated to the owner:** the free endpoint is a trial service, reported as not for production use or personal data, and NVIDIA's model page says input and output are recorded to improve its products. Private chats read with the switch on, and messages sent to the bot, would be recorded. The trial terms themselves were not read.
 - **Open questions (recommended answer in brackets):**
   1. In public or a group, does the bot see only the `@` message or also recent messages? [also the last 20]
-  1. In public or a group, does the bot see only the `@` message or also recent messages? [also the last 20]
   2. "开group也可": may the bot be added to groups and answer `@` there, or also create groups itself? [added and `@` only]
   3. Bot name used for `@`? [`agent`, reserved so no user can register it]
   4. Log reminders: shown in the admin chat tab, for server errors, repeated failed logins, backup failures and low disk? [yes; needs added logging for user and IP]
