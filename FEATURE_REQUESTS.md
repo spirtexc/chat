@@ -8,17 +8,24 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 - **Status:** Questions
 - **Request (2026-12-31):** "我要搞agent相关的" (I want to work on agent-related things), on branch `agent`.
-- **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is still in Questions; open question 5 decides whether this replaces it.
+- **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is replaced by this request (2026-12-31).
 - **Your answers (2026-12-31):** "给 admin 然后 agent 用 pi hardenss 的 agent 他是来帮我管理 log 和 我可以调查用户": for the administrator only, built on the Pi agent harness (read as the [pi-mono](https://github.com/earendil-works/pi) coding agent, not the Raspberry Pi; to be confirmed), to help manage logs and to investigate users.
 - **Current data (source inspection):** the server has nginx access logs and per-port connection logs (30 days); the application's own log lines name no user, so they cannot link an event or IP address to an account.
 - **Decided (2026-12-31):** "默认不看用户讯息 除非我强调要看chat内容": by default the agent does not read user messages; it may only when the administrator explicitly asks to see chat content.
-- **Proposed, not yet confirmed:** enforce this in the server, not only in the agent's instructions: an admin switch, off by default and valid for one question, without which the agent has no tool that returns message content; each such read is recorded.
+- **Decided, second round (2026-12-31):**
+  - A switch controls chat content. On: the agent may read private chats. Off: it sees only whom a user has been in contact with.
+  - Logs: the agent reminds the administrator what needs handling.
+  - The agent chat in the admin page replaces the current OpenClaw agent tab (and the OpenClaw chat request).
+  - The agent also takes part in chat: users can message it privately and `@` it in the public channel; an `@` sends it that message; it cannot `@` itself. Groups: "开group也可" (to be clarified).
+  - Model: Nemotron; version not chosen.
+- **Design constraint proposed by the agent:** the user-facing bot is a separate session with none of the administrator tools (no logs, no user lookup, no other people's chats), so a user cannot talk it into revealing them.
+- **Model notes (checked on openrouter.ai, 2026-12-31):** recommended `nvidia/nemotron-3-super-120b-a12b` paid ($0.075 input / $0.40 output per million tokens). The free endpoint logs use to improve NVIDIA products and asks not to send personal or confidential data; free models are limited to 50 requests a day under 10 purchased credits, 1000 above. Tool support of the paid model and a no-retention provider option are not yet verified.
 - **Open questions (recommended answer in brackets):**
-  1. Is the switch above how you want to ask for chat content, or should saying so in the chat be enough? Does it include private chats and files? Content read this way is sent to the model provider. [switch; private chats included, file contents not]
-  2. For logs, may it only read, search and summarize, or also delete or change things? [read only]
-  3. Which model and provider should Pi use, and is there a monthly cost limit?
-  4. Where do you use it and where does it run? [a chat page inside the admin page, running on the public server, private network only]
-  5. Does this replace the earlier OpenClaw chat request? [yes]
+  1. Which model tier? Private chats and user data would be sent to it. [paid, restricted to providers that do not store or train on prompts, if available]
+  2. In public or a group, does the bot see only the `@` message or also recent messages? [also the last 20]
+  3. "开group也可": may the bot be added to groups and answer `@` there, or also create groups itself? [added and `@` only]
+  4. Bot name used for `@`? [`agent`, reserved so no user can register it]
+  5. Log reminders: shown in the admin chat tab, for server errors, repeated failed logins, backup failures and low disk? [yes; needs added logging for user and IP]
 - **Progress / blocker:** Waiting for answers; nothing is implemented. No Workboard card: card tools were not available in this session.
 - **Commit / release:** No implementation commit; not released.
 
@@ -331,7 +338,7 @@ To verify: sign in with an approved account and upload a file; in Storage & main
 
 ### Admin: converse with OpenClaw agents
 
-- **Status:** Questions
+- **Status:** Idea (superseded 2026-12-31 by [Agent features](#agent-features); its open question no longer applies)
 - **Idea:** Provide an independent admin-page feature for conversing with OpenClaw agents; do not mix its sessions or messages with website users' chats.
 - **Questions:**
   - Should administrators be able to continue existing OpenClaw conversations as well as start new ones, or only start new conversations?
