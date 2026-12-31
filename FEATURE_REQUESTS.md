@@ -4,6 +4,14 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Browser tab name and icon
+
+Status: **Needs your verification**
+
+- Request: screenshot of the tab; "改图标 chat ui 改成 spichat".
+- Behavior: the tab title is `spichat` and the icon is a white chat bubble on indigo.
+- Commit `02f2424`, not deployed yet. To verify after deploying: reload the site and look at the tab.
+
 ### Message box cut off and top bar lost on phones
 
 Status: **Needs your verification**
