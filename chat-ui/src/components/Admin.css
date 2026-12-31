@@ -96,3 +96,5 @@
 .admin-root .admin-sort:hover, .admin-root .admin-code-copy:hover { background: #293752; transform: none; }
 .admin-root .admin-code-copy { color: #b8beff; text-decoration: underline dotted; text-underline-offset: .25rem; }
 .admin-reminders .admin-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.admin-beta-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; border-top: 1px solid #304058; padding: .7rem 0 0; overflow-wrap: anywhere; }
+.admin-beta-row > span { min-width: 0; }

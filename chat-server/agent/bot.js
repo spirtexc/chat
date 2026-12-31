@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const { webTools } = require('./tools');
 const { urlsIn } = require('./web');
 const { parseCommand: parseMemory, runCommand } = require('./memory-commands');
+const { isBetaUser } = require('../beta');
 
 const NAME = 'agent';
 const MENTION = /(^|[^A-Za-z0-9_.-])@agent(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/i;
@@ -13,6 +14,7 @@ const MESSAGE_CHARS = 500;
 const REPLY_CHARS = 2000;
 const UNAVAILABLE = '助理暫時無法回覆，請稍後再試。(The assistant cannot reply right now. Please try again later.)';
 const TOO_MANY = '請求太頻繁，請稍後再試。(Too many requests. Please try again in a minute.)';
+const NOT_OPEN = '助理目前僅開放給測試用戶，尚未向您開放。(The assistant is in beta and is not open to you yet.)';
 // Added by the server to a reply when a site was refused.
 const siteNotice = ({ host, status }) => status === 'denied' ? `（管理員不允許網站 ${host}。The administrator does not allow ${host}.）`
     : `（網站 ${host} 需要管理員批准。The site ${host} needs administrator approval.）`;
@@ -38,7 +40,7 @@ const sameConversation = (trigger, message) => trigger.targetType === 'private'
 
 function createBot({ state, gate, botId, config, run, web, sites, images, memory, userName, post, now = Date.now }) {
     const queue = [];
-    const recent = new Map(), noticed = new Map(), commanded = new Map();
+    const recent = new Map(), noticed = new Map(), commanded = new Map(), refusedAt = new Map();
     let active = 0;
     // Private replies go to the sender; others to the same conversation.
     const replyTo = trigger => trigger.targetType === 'private' ? trigger.senderId : trigger.targetId;
@@ -141,6 +143,17 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
         onMessage(message) {
             if (!triggers(state, botId, message)) return;
             const trigger = { ...message };
+            // Beta only, for now: everyone else gets a fixed notice before any
+            // command, limit, model call or memory. Once a minute per conversation.
+            if (!isBetaUser(state, trigger.senderId)) {
+                const key = `${trigger.senderId}:${trigger.targetType}:${replyTo(trigger)}`;
+                if ((refusedAt.get(key) || 0) > now() - 60_000) return;
+                refusedAt.set(key, now());
+                // Marked like a command answer, so it is never model context.
+                setImmediate(() => post(trigger.targetType, replyTo(trigger), NOT_OPEN, undefined, { command: true })
+                    .catch(() => console.error('[AGENT] Reply failed')));
+                return;
+            }
             const command = parseCommand(trigger.content, trigger.targetType !== 'private');
             if (command) {
                 // Applied at once, so anything after it already sees the change.
@@ -165,4 +178,4 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
         },
     };
 }
-module.exports = { NAME, MENTION, createBot, triggers, shorten, parseCommand, UNAVAILABLE, TOO_MANY };
+module.exports = { NAME, MENTION, createBot, triggers, shorten, parseCommand, UNAVAILABLE, TOO_MANY, NOT_OPEN };

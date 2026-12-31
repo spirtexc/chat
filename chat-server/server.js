@@ -21,6 +21,7 @@ const { createTickets, streamType } = require('./media-tickets');
 const profile = require('./profile');
 const { createEventLog } = require('./agent/event-log');
 const { createAgents, prepareBotAccount, isReservedName } = require('./agent');
+const { isBeta, setBeta } = require('./beta');
 const { clientAddress } = require('./rate-limit');
 const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
@@ -954,7 +955,7 @@ app.get('/api/admin/invites/:id/code', (req, res) => {
 
 app.get('/api/admin/users', (req,res) => {
     const healthy = !!sftpConfig && sftpHealth.serviceUp && Date.now() - sftpHealth.at <= 2500 && !sftpHealth.error;
-    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt && !user.bot).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:sftpUsage(user),sftpAccess:sftp.accessState(user),sftpRequestedAt:user.sftpRequestedAt || null}))});
+    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt && !user.bot).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:sftpUsage(user),sftpAccess:sftp.accessState(user),sftpRequestedAt:user.sftpRequestedAt || null,beta:isBeta(user)}))});
 });
 app.post('/api/admin/users/:userId/policy', (req,res) => {
     const user = findActiveUserById(req.params.userId);
@@ -989,6 +990,16 @@ app.post('/api/admin/users/:userId/sftp', (req,res) => {
     delete user.sftpRequestedAt;
     Object.assign(user,{sftpPolicyChangedAt:Date.now(),sftpPolicyChangedBy:req.adminUser});
     res.json({success:true,sftpAccess:sftp.accessState(user),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA});
+});
+
+// Who gets new features first; applies to the next request, without a restart.
+app.post('/api/admin/users/:userId/beta', (req, res) => {
+    const user = findActiveUserById(req.params.userId);
+    if (!user || user.bot) return res.status(404).json({ error: 'Active account not found' });
+    const { beta } = req.body || {};
+    if (typeof beta !== 'boolean') return res.status(400).json({ error: 'Provide beta as true or false' });
+    setBeta(user, beta);
+    res.json({ success: true, beta });
 });
 
 app.get('/api/admin/accounts', (req, res) => {

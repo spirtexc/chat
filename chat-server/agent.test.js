@@ -126,11 +126,14 @@ async function start(t, { env = {}, key = true, web = true } = {}) {
         return { status: response.status, data, text };
     };
     const admin = (await api('/api/admin/login', { body: { username: ADMIN.ADMIN_USERNAME, password: ADMIN.ADMIN_PASSWORD } })).data.token;
-    async function register(username, password = `${username}-password`) {
+    // Registered accounts are beta users unless `beta` is false.
+    const setBeta = (userId, beta, token = admin) => api(`/api/admin/users/${userId}/beta`, { token, body: { beta } });
+    async function register(username, { password = `${username}-password`, beta = true } = {}) {
         const invite = (await api('/api/admin/invites', { token: admin, body: { count: 1 } })).data.invites[0].code;
         const response = await api('/api/login', { body: { username, password, inviteCode: invite } });
         if (response.status !== 200) return response;
         const user = { ...response.data, password };
+        if (beta) assert.equal((await setBeta(user.userId, true)).status, 200);
         const client = ioClient(url, { auth: { token: user.token }, transports: ['websocket'], reconnection: false });
         sockets.push(client);
         await new Promise((resolve, reject) => { client.once('connect', resolve); client.once('connect_error', reject); });
@@ -159,7 +162,7 @@ async function start(t, { env = {}, key = true, web = true } = {}) {
         return done.data.fileId;
     }
     const memoryFile = (kind, id) => { try { return fs.readFileSync(path.join(dataDir, 'agent', 'memory', kind, `${id}.md`), 'utf8'); } catch { return null; } };
-    const state = { fake, url, api, admin, register, bot, messages, talk, ask, upload, memoryFile, dataDir, logs, output: () => output,
+    const state = { fake, url, api, admin, register, setBeta, bot, messages, talk, ask, upload, memoryFile, dataDir, logs, output: () => output,
         restart: async () => { await stopServer(server); await boot(); } };
     return state;
 }
@@ -581,4 +584,59 @@ test('without a key the agents are off and chat behaves as before', async t => {
     assert.match(status.reason, /NVIDIA_API_KEY/);
     assert.equal((await s.api('/api/admin/agent/reminders', { token: s.admin })).status, 200);
     assert.equal(s.fake.requests.length, 0);
+});
+
+test('beta rollout: only listed users reach the assistant, at once and across restarts', async t => {
+    const s = await start(t, { env: { AGENT_USER_REQUESTS_PER_MINUTE: '1' } });
+    const alice = await s.register('alice', { beta: false }), bob = await s.register('bob', { beta: false });
+    const listed = async token => (await s.api('/api/admin/users', { token })).data.users.filter(user => user.beta).map(user => user.username);
+    assert.deepEqual((await listed(s.admin)).filter(name => name !== 'probe_user'), [], 'nobody until picked');
+
+    for (const token of [null, alice.token]) assert.equal((await s.setBeta(alice.userId, true, token)).status, 401);
+    for (const beta of ['true', 1, undefined]) assert.equal((await s.setBeta(alice.userId, beta)).status, 400);
+    assert.equal((await s.setBeta('user_missing', true)).status, 404);
+    assert.equal((await s.setBeta(s.bot, true)).status, 404);
+
+    const group = (await s.api('/api/groups', { token: alice.token, body: { name: 'team' } })).data;
+    await s.api(`/api/groups/${group.id}/members`, { token: alice.token, body: { inputId: 'agent' } });
+    for (const [type, id, text] of [['private', s.bot, 'hello'], ['public', 'public', '@agent hello'], ['group', group.id, '@agent /memory']]) {
+        assert.match((await s.talk(alice, type, id, text)).content, /not open to you yet/, type);
+    }
+    // One notice a minute in a conversation.
+    const notices = async () => (await s.messages(alice, 'private', s.bot)).filter(m => m.senderId === s.bot).length;
+    for (const text of ['again', '/memory', '/memory delete 1']) assert.equal((await alice.send('private', s.bot, text)).ok, true);
+    await sleep(400);
+    assert.equal(await notices(), 1);
+    assert.equal(s.fake.requests.length, 0, 'no model call');
+    assert.equal(s.memoryFile('dm', alice.userId), null);
+    assert.equal(s.memoryFile('group', group.id), null);
+
+    // Picked: the next message is answered, and the refusals used no allowance.
+    s.fake.plan = () => ({ text: 'BETA-ANSWER' });
+    assert.equal((await s.setBeta(alice.userId, true)).status, 200);
+    assert.equal((await s.talk(alice, 'public', 'public', '@agent KEEP-WORD')).content, 'BETA-ANSWER');
+    assert.ok(!flat(s.fake.requests.at(-1).body).includes('not open to you'), 'notices are not context');
+    assert.ok((await s.messages(bob, 'public', 'public')).some(m => m.content === 'BETA-ANSWER'), 'others read it');
+    assert.match((await s.talk(bob, 'public', 'public', '@agent me too')).content, /not open to you yet/);
+    assert.equal(s.fake.requests.length, 1);
+    await s.setBeta(bob.userId, true);
+    await s.talk(bob, 'private', s.bot, 'BOB-WORD');
+    await until(() => s.memoryFile('dm', bob.userId), 'memory');
+
+    // Removed: refused again, memory kept.
+    await s.setBeta(bob.userId, false);
+    assert.match((await s.talk(bob, 'private', s.bot, '/memory')).content, /not open to you yet/);
+    assert.match(s.memoryFile('dm', bob.userId), /BOB-WORD/);
+
+    await s.restart();
+    s.admin = (await s.api('/api/admin/login', { body: { username: ADMIN.ADMIN_USERNAME, password: ADMIN.ADMIN_PASSWORD } })).data.token;
+    assert.deepEqual((await listed(s.admin)).filter(name => name !== 'probe_user'), ['alice']);
+
+    // Membership is archived and restored with the account; a new account starts without it.
+    const login = (await s.api('/api/login', { body: { username: 'alice', password: alice.password } })).data;
+    assert.equal((await s.api('/api/account', { token: login.token, method: 'DELETE' })).status, 200);
+    assert.deepEqual((await listed(s.admin)).filter(name => name !== 'probe_user'), []);
+    assert.equal((await s.api(`/api/admin/users/${alice.userId}/beta`, { token: s.admin, body: { beta: true } })).status, 404);
+    assert.equal((await s.api(`/api/admin/accounts/${alice.userId}/restore`, { token: s.admin, method: 'POST' })).status, 200);
+    assert.deepEqual((await listed(s.admin)).filter(name => name !== 'probe_user'), ['alice']);
 });
