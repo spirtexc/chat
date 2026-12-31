@@ -8,7 +8,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 - **Status:** Questions
 - **Request (2026-12-31):** "我要搞agent相关的" (I want to work on agent-related things), on branch `agent`.
-- **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is still in Questions; answer 1 decides whether this is the same feature.
+- **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is still in Questions; open question 5 decides whether this replaces it.
 - **Your answers (2026-12-31):** "给 admin 然后 agent 用 pi hardenss 的 agent 他是来帮我管理 log 和 我可以调查用户": for the administrator only, built on the Pi agent harness (read as the [pi-mono](https://github.com/earendil-works/pi) coding agent, not the Raspberry Pi; to be confirmed), to help manage logs and to investigate users.
 - **Current data (source inspection):** the server has nginx access logs and per-port connection logs (30 days); the application's own log lines name no user, so they cannot link an event or IP address to an account.
 - **Open questions (recommended answer in brackets):**
