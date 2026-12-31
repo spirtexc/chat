@@ -4,7 +4,7 @@ User-facing changes are listed newest first. Every completed entry should cite t
 
 ## Unreleased
 
-- Agents, not yet on any server and not tried with a real model. The administrator gets an Agent page: reminders, and questions about logs and accounts, reading private chats only with a per-question switch. Users can message `agent` or `@agent` it. The agents contact only web sites the administrator approved. The assistant's messages embed nothing. Both need an NVIDIA API key and Node 22.19+. Commit: `8b817fc`.
+- Agents, not yet on any server and not tried with a real model. The administrator gets an Agent page: reminders, and questions about logs and accounts, reading private chats only with a per-question switch. Users can message `agent` or `@agent` it. The agents contact only web sites the administrator approved. The assistant's messages embed nothing. Users can list (`/memory`) and delete (`/memory delete 3`) what it remembers. Both need an NVIDIA API key and Node 22.19+. Commits: `8b817fc`, `41797db`.
 
 - The admin page is called spichat admin, in the browser tab and on the page. On the public server since 2026-12-31. Commit: `9f629eb`.
 
