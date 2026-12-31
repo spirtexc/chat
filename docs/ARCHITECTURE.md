@@ -60,7 +60,7 @@ Version-1 identity/chat SQLite use ATTACH with DELETE rollback journals and FULL
 
 ## Administrator workspace
 
-The `/admin` console separates overview, archived-account management, registration invitations and archive browsing into navigation sections. Website conversation inspection and OpenClaw Agent chat have independent unavailable-state pages; neither is connected to a data source or Gateway. The UI uses admin APIs, including on-demand invitation copying, and keeps the existing memory-only admin session. Invitation filtering defaults to active-only; column sorting is client-side through `src/utils/invitations.js`. See [Administrator interface](ADMIN_UI.md) for data boundaries and review steps.
+The `/admin` console separates overview, archived-account management, registration invitations and archive browsing into navigation sections. Website conversation inspection has an unavailable-state page with no data source; the Agent page is described under [Agents](#agents). The UI uses admin APIs, including on-demand invitation copying, and keeps the existing memory-only admin session. Invitation filtering defaults to active-only; column sorting is client-side through `src/utils/invitations.js`. See [Administrator interface](ADMIN_UI.md) for data boundaries and review steps.
 
 ## Trust boundaries and limitations
 
@@ -73,3 +73,28 @@ The browser is untrusted; the server uses distinct user/admin bearer tokens for 
 ## Optional per-user SFTP boundary
 
 The website remains the durable account/password/quota/never-expire and [SFTP approval](SFTP.md#access-on-request) authority. Only approved accounts are given a space; a turned-off account's space stays in the inventory, disabled, so its files are not purged. Its loopback secret-authenticated `gateway-auth`, `auth`, `begin`, `finish` and `tick` routes run without the HTTP/socket writer gate: activity goes to its own `sftp-activity.sqlite`, and `DurabilityGate` is taken only to change an account. `scripts/sftp-gateway.js` terminates SSH using pinned `ssh2`, authenticates to loopback-only SFTPGo with its host key pinned and one-use upstream tickets (website passwords cannot bypass the gateway), and serializes bounded SFTP packets. Before forwarding a request it obtains a bounded backend admission; successful activity is durably committed before the result is returned to the client. Lifecycle expiry respects admitted work, while failed/late/replayed work cannot refresh activity. REST polling is health/usage only, and cached deadlines never authorize personal-file purge. `scripts/sftp-supervisor.js` reconciles authoritative generations/quotas and closes/purges revoked homes. Two separately scheduled Python guardians enforce monotonic leases for SFTPGo and the gateway; Linux parent-death containment links both trees. Independent re-review of the new gateway and original activity-loss boundary remains pending; no activation. A private external root contains ID+generation homes, SFTPGo state, host key and durable tombstones outside website snapshot paths. Account/snapshot restore yields an empty new generation. [Protocol, arbitration, containment and operator details](SFTP.md).
+
+## Agents
+
+`chat-server/agent/` runs two separate [Pi](https://github.com/earendil-works/pi)
+agents (`pi-agent-core`, `pi-ai`) with custom tools only; Pi's shell and file
+tools, settings and context files are not loaded. `runner.js` is the single path
+to the model and `budget.js` counts every request.
+
+```
+browser -> chat server -> Pi agent -> NVIDIA NIM
+                             |
+                             +-> sites.js (approved sites only) -> search, public pages
+```
+
+- `admin.js` and `admin-tools.js` serve `POST /api/admin/agent/ask`, mounted ahead
+  of the storage gate so a model call never holds it. The private-chat tools exist
+  only in a request with the switch on.
+- `bot.js` starts after a message is committed and posts its reply through the
+  same durable path as other messages.
+- `sites.js` is the site list, checked by `web.js` before every request and
+  redirect, before the name is looked up. `web.js` also checks and pins every
+  address. The list is `agent/sites.json`; changes are appended to
+  `archive/agent/site-changes.jsonl`.
+- Data under `CHAT_DATA_DIR`: `logs/events.log*` (rotated), `agent/memory/`,
+  `archive/agent/private-reads.jsonl*` (backed up with the archive).

@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { authService } from '../services/auth';
-import { embedsFor, soleEmbed, splitLinks, uploadedMedia } from '../utils/media';
+import { messageEmbeds, uploadedMedia } from '../utils/media';
 import { LinkEmbed, UploadedMedia } from './MessageMedia';
 import { Avatar, NameTag } from './Avatar';
 import { useT } from '../utils/i18n';
@@ -12,9 +12,7 @@ export default function MessageBubble({ message, isOwn, sender }) {
     return new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }, [message.timestamp]);
 
-  const segments = useMemo(() => splitLinks(message.content), [message.content]);
-  const embeds = useMemo(() => embedsFor(segments), [segments]);
-  const sole = useMemo(() => soleEmbed(segments), [segments]);
+  const { segments, embeds, sole } = useMemo(() => messageEmbeds(message), [message]);
   const [soleFailed, setSoleFailed] = useState(false);
   const fileAvailable = !!message.fileId && !message.fileMissing && !message.fileExpired;
   const fileMedia = fileAvailable ? uploadedMedia(message.fileName) : null;

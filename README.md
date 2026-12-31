@@ -32,6 +32,14 @@ The UI package has `npm run lint` and `npm run build`. The server package has a 
 
 You can ask an agent for a feature in plain language—no need to choose files or know the architecture. Or add the idea to [FEATURE_REQUESTS.md](FEATURE_REQUESTS.md). The agent must ask follow-up questions there until it can explain the requested behavior without material assumptions; it waits for your answers before implementation. The workflow, states, local Git progress, changelog, and daily release rules are in [AGENTS.md](AGENTS.md).
 
+## Agents
+
+Optional: an administrator assistant and a chat account `agent`, off without an
+NVIDIA API key (Node 22.19+). Behavior: [product](docs/PRODUCT.md#agents-implemented-not-verified-against-a-real-model-or-activated);
+setup: [operations](docs/OPERATIONS.md#agents). Locally, set `NVIDIA_API_KEY`
+before starting the server (`TAVILY_API_KEY` for web search). The agents contact only
+sites approved in Admin > Agent.
+
 ## Project guide
 
 - [Product behavior and implementation status](docs/PRODUCT.md)

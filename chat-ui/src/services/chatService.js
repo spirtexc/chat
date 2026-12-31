@@ -28,6 +28,13 @@ export const chatService = {
         return await res.json();
     },
 
+    // Whether the assistant is on, so the page can say where messages go.
+    getAgentStatus: async () => {
+        const res = await authService.authorizedFetch(`${API_URL}/agent`, { headers: authService.getAuthHeaders() });
+        if (!res.ok) throw new Error('Assistant status unavailable');
+        return await res.json();
+    },
+
     createGroup: async (name, creatorId) => {
         const res = await authService.authorizedFetch(`${API_URL}/groups`, {
             method: 'POST',

@@ -5,9 +5,9 @@
 .admin-root p { line-height: 1.7; }
 .admin-root button { font: inherit; font-size: .88rem; padding: .65rem 1rem; border-radius: 8px; }
 .admin-root button:disabled { opacity: .5; cursor: wait; transform: none; box-shadow: none; }
-.admin-root :is(button, a, input, select):focus-visible { outline: 3px solid #a5b4fc; outline-offset: 3px; }
+.admin-root :is(button, a, input, select, textarea):focus-visible { outline: 3px solid #a5b4fc; outline-offset: 3px; }
 .admin-root label { display: grid; gap: .45rem; font-size: .84rem; color: #c4cfe0; }
-.admin-root :is(input, select) { width: 100%; min-width: 0; border: 1px solid #35435b; background: #101b2d; color: #edf2fa; border-radius: 8px; padding: .75rem; font: inherit; }
+.admin-root :is(input, select, textarea) { width: 100%; min-width: 0; border: 1px solid #35435b; background: #101b2d; color: #edf2fa; border-radius: 8px; padding: .75rem; font: inherit; }
 .admin-root code { font-size: .82rem; overflow-wrap: anywhere; user-select: all; }
 .admin-shell { min-height: 100%; display: grid; grid-template-columns: 244px minmax(0, 1fr); }
 .admin-sidebar { background: #101a2c; border-right: 1px solid #26344b; padding: 2rem 1.15rem; display: flex; flex-direction: column; gap: 2rem; }
@@ -72,6 +72,21 @@
 .admin-login { max-width: 460px; width: 100%; padding: 2rem; margin: 2rem 0; }
 .admin-login > p { margin-bottom: 1rem; }
 .admin-form { display: grid; gap: 1.2rem; margin-top: 1.5rem; }
+.admin-root textarea { resize: vertical; }
+.admin-reminders, .admin-reads, .admin-conversation { list-style: none; display: grid; gap: .65rem; overflow-wrap: anywhere; }
+.admin-reminders li { border-left: 3px solid #d9a441; background: #19273d; border-radius: 6px; padding: .7rem .9rem; display: grid; gap: .25rem; }
+.admin-reminders .admin-reminder-error { border-left-color: #e0637b; }
+.admin-reminders small, .admin-reads, .admin-action, .admin-read { font-size: .76rem; color: #a9bad3; }
+.admin-web-value { white-space: pre-wrap; word-break: break-all; }
+.admin-conversation { max-height: 60dvh; overflow: auto; margin: 1rem 0; gap: 1rem; }
+.admin-conversation p { white-space: pre-wrap; }
+.admin-question { background: #28355b; border-radius: 8px; padding: .65rem .9rem; margin-bottom: .5rem; }
+.admin-question .admin-badge { margin-left: .5rem; }
+.admin-answer { padding: 0 .9rem; }
+.admin-answer-failed { color: #ffc6d0; }
+.admin-read { color: #e8c37a; padding: 0 .9rem; }
+.admin-action { padding: 0 .9rem; }
+.admin-reads { max-height: 30dvh; overflow: auto; }
 @media (max-width: 1000px) { .admin-shell { grid-template-columns: 205px minmax(0, 1fr); } .admin-workspace { padding: 2rem 1.25rem; } .admin-split { grid-template-columns: 1fr; } .admin-stats { gap: .6rem; } .admin-root .admin-stat { padding: 1rem; } }
 @media (max-width: 680px) { .admin-shell { display: block; } .admin-sidebar { padding: 1rem; gap: 1rem; border-right: 0; border-bottom: 1px solid #26344b; } .admin-sidebar nav { display: flex; overflow-x: auto; padding: .25rem; } .admin-sidebar nav button { flex: 0 0 auto; white-space: nowrap; } .admin-session { grid-template-columns: 1fr auto; padding: .25rem; gap: .35rem 1rem; } .admin-session span { grid-row: 2; font-size: .72rem; } .admin-session button { grid-column: 2; grid-row: 1 / 3; } .admin-workspace { padding: 1.5rem 1rem; gap: 1rem; } .admin-stats { grid-template-columns: 1fr; } .admin-root .admin-stat { grid-template-columns: 1fr auto; align-items: center; gap: .3rem; } .admin-stat strong { grid-column: 2; grid-row: 1 / 3; font-size: 1.7rem; } .admin-panel { padding: 1.1rem; } .admin-records { max-height: 42dvh; } .admin-header { align-items: center; } }
 
@@ -80,3 +95,4 @@
 .admin-invitation-table th { cursor: pointer; }
 .admin-root .admin-sort:hover, .admin-root .admin-code-copy:hover { background: #293752; transform: none; }
 .admin-root .admin-code-copy { color: #b8beff; text-decoration: underline dotted; text-underline-offset: .25rem; }
+.admin-reminders .admin-actions { display: flex; flex-wrap: wrap; gap: .5rem; }

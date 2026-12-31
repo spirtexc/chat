@@ -56,7 +56,8 @@ function createRateLimiter({ windowMs, limit, onLimit, classify, now = Date.now 
         res.setHeader('RateLimit-Reset', String(Math.ceil(bucket.resetAt / 1000)));
         if (bucket.count > budget.limit) {
             retryAfter(res, bucket.resetAt, now);
-            onLimit?.();
+            // Told once per window: a flood must not fill the event log.
+            if (bucket.count === budget.limit + 1) onLimit?.(req);
             return res.status(429).json({ error: 'Too many requests; try again later' });
         }
         next();

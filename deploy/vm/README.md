@@ -59,3 +59,39 @@ image (`/var/lib/chat-sftp.img`, 10 GB) mounted `nosuid,nodev,noexec` at
 The image size limits all personal files together; raise it before approving
 more space than it holds. A website backup restore gives every SFTP account an
 empty space, so copy the personal files first. See [SFTP](../../docs/SFTP.md).
+
+## Agents
+
+The administrator agent and the chat account `agent` are off until the server has
+a model key. Nothing here has been applied to a server or verified on one.
+
+1. Check Node: `/opt/node/bin/node --version` must be 22.19 or newer (the Pi agent
+   packages require it). An older one leaves the agents off; chat still runs.
+2. Install the locked packages in `/opt/chat/chat-server` with `npm ci --omit=dev`,
+   as for any release.
+3. Model key (from build.nvidia.com): add `NVIDIA_API_KEY=...` to
+   `/etc/chat/server.env`, owned by root, mode 600.
+4. Log access, read only, for the account `chat`. ACLs avoid adding it to `adm`,
+   which would open every system log:
+
+   ```
+   sudo setfacl -m u:chat:rx /var/log/nginx /var/log/incoming
+   sudo setfacl -d -m u:chat:r /var/log/nginx /var/log/incoming
+   sudo setfacl -m u:chat:r /var/log/nginx/*.log /var/log/incoming/*.log
+   ```
+
+   After the next log rotation, check with `sudo getfacl` that new files are still
+   readable. Without access the agent reports these logs as unavailable.
+
+### Web search and page reading
+
+These run inside the chat server and reach only hosts approved in Admin > Agent
+(none at first). For search, add `TAVILY_API_KEY=...` (free at app.tavily.com) to
+`/etc/chat/server.env`, restart, and approve `api.tavily.com`; reading a page needs
+no key. The server needs outbound HTTPS. Addresses that resolve to this server, a
+private network, the tailnet or the metadata service are refused even on approved
+hosts, redirects included.
+
+As a second line of defence you may also set your Tailscale access rules so that
+the public server cannot open connections to your own devices (check first which
+flows you rely on).

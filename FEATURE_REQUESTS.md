@@ -6,7 +6,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### Agent features
 
-- **Status:** In progress
+- **Status:** Needs your verification
 - **Request (2026-12-31):** "我要搞agent相关的" (I want to work on agent-related things), on branch `agent`.
 - **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is replaced by this request (2026-12-31).
 - **Your answers (2026-12-31):** "给 admin 然后 agent 用 pi hardenss 的 agent 他是来帮我管理 log 和 我可以调查用户": for the administrator only, built on the Pi agent harness (read as the [pi-mono](https://github.com/earendil-works/pi) coding agent, not the Raspberry Pi; to be confirmed), to help manage logs and to investigate users.
@@ -35,8 +35,25 @@ Add an idea in your own words. You do not need to know how to code or which file
   - Failed logins are logged with username and IP; passwords, tokens and message text never appear in logs.
   - The API key comes from server configuration only and reaches neither the browser, the logs nor Git.
   - Tests cover these with a fake model; the existing tests, component lint and the frontend build pass.
-- **Progress / blocker:** Implementation started. A real call to NIM, including tool calling, needs the owner's key on the server. No Workboard card: card tools were not available in this session.
-- **Commit / release:** No implementation commit; not released.
+- **Added during implementation (2026-12-31), replacing "has no tools" and "20 earlier" above:**
+  - "公屏的就看20条讯息 太长的 讯息会自动简短看500字": the bot sees the last 20 messages of the conversation; a longer message is cut to its first 500 characters.
+  - "如果他是私聊他每个人都会有独立的 memory… 如果是群聊也是 会有群的memory": each private-chat user and each group has its own memory file, used only there; public has none.
+  - "admin 可以用全部功能tools / user 只能 用查找网络资料 和 聊天需要的功能…看图还是可以的": the bot may search the web, read pages and view images of its own conversation, and nothing about the server, accounts or other chats. The administrator agent has those plus its read-only tools.
+  - "我批准的网站才能用…第一次会去google 然后我就 approve 之后就能直接进了…admin 可以有批准和不准的 list 每次 request 都会经过这个检查 如果不在列表就添加 默认 不行" (replaces earlier designs with a separate process, a container and per-request approval): every outgoing web request of either agent, each redirect and the search service included, is checked against the administrator's site list. An unlisted host is refused without sending anything and appears as waiting; the agent says it needs approval; once approved, later requests go through. Exact host names; approved, denied and waiting lists with approve, deny, move and remove; a count in the navigation; kept across restarts; changes audited. Viewing chat images is not web access.
+- **Design defaults chosen in implementation (change any of them):**
+  - The last 20 messages include the triggering one.
+  - Memory: written by the server without extra model calls, shortened exchanges addressed to the bot only, 8 KB each, oldest dropped, deleted with the account or group and past message retention, not in backups.
+  - Search provider: Tavily (needs your free key). Images use `nvidia/nemotron-3.5-super-vl-120b-a12b` for image questions only.
+  - With the private chat switch on, that question has no web tools at all.
+  - The bot reads only addresses found by its search or written in the message that called it. At most 50 sites wait at once, 10 per requester; the oldest gives way. A question refused for a site is not replayed: ask again after approving.
+  - The account `agent` never expires and is not listed with accounts. If a real account already has the name, the bot stays off and the admin page says so.
+  - Leak paths closed after a design review: nothing in the bot's messages is embedded automatically; a question with the private chat switch on has no web tools and its answer is not passed on; the administrator can see the size of and clear each bot memory.
+- **Implemented:** the behavior and additions above, except as noted here. Not added: shell, file-writing or any tool that changes the server or data.
+- **Checked:** server tests with a fake model and fake search, frontend lint of the changed code, UI tests and production build (results in the session report).
+- **Not verified:** any real NIM, Tavily or vision call (no key); tool calling on NIM; the admin page and chat notice were not reviewed by you.
+- **To verify:** follow [deploy/vm: Agents](deploy/vm/README.md#agents). Then in Admin > Agent check the reminders, ask "who has <user> contacted?", ask for their messages with the switch off (it must not have them) and on (a record appears). In chat, message `agent` privately, `@agent` in public and in a group you added it to, send it a picture and ask it to search for something: the first try is refused and the site appears in Admin > Agent; approve it (the search service `api.tavily.com` first) and ask again, and deny one.
+- **Workboard:** no card; card tools were not available.
+- **Commit / release:** see CHANGELOG; not pushed, deployed or released.
 
 ### Admin page name
 

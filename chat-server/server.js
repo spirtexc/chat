@@ -19,6 +19,9 @@ const { relationKey, canSeeMessage, canAccessFile } = require('./message-access'
 const web = require('./web');
 const { createTickets, streamType } = require('./media-tickets');
 const profile = require('./profile');
+const { createEventLog } = require('./agent/event-log');
+const { createAgents, prepareBotAccount, isReservedName } = require('./agent');
+const { clientAddress } = require('./rate-limit');
 const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
 const servesUI = web.hasUI(config.uiDir);
@@ -39,6 +42,14 @@ const io = new Server(server, {
 });
 
 app.use(web.hostGuard(configuredOrigins));
+// Server failures answered to anyone but the SFTP supervisor go to the event log.
+app.use((req, res, next) => {
+    res.once('finish', () => {
+        if (res.statusCode < 500 || /^\/internal\//i.test(req.originalUrl)) return;
+        eventLog?.write('server_error', { method: req.method, path: req.route?.path || req.path, status: res.statusCode, error: req.errorName });
+    });
+    next();
+});
 app.use('/internal', web.directOnly);
 // Static files are public and answered before CORS, rate limits and storage.
 if (servesUI) app.use(web.serveUI(config.uiDir));
@@ -135,6 +146,12 @@ const MONTHLY_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'monthly');
 const AVATAR_DIR = path.join(DATA_DIR, profile.AVATAR_DIRECTORY);
 const DOWNLOADS_IN_PROGRESS = new Set();
 const ADMIN_AUTH_PATH = config.adminAuthPath;
+let eventLog;
+// Fixed messages only: the console and the event log never see request data.
+function reportError(message) {
+    console.error(message);
+    eventLog?.write('server_error', { code: message });
+}
 
 for (const directory of [UPLOAD_DIR, TEMP_DIR, ARCHIVE_DIR, ACCOUNT_ARCHIVE_DIR, FILE_ARCHIVE_DIR,
     STAGING_DIR, WEEKLY_ARCHIVE_DIR, MONTHLY_ARCHIVE_DIR, AVATAR_DIR]) {
@@ -211,6 +228,8 @@ const sftpAuthFailures = new Map();
 const sftpHealth = { at: 0, serviceUp: false, error: null, usage: {}, revoked: new Set(), managed: new Set(), empty: new Set() };
 const storage = new Storage(DATA_DIR);
 storage.load(DB);
+// After the data lock: only the server that owns the directory writes here.
+eventLog = createEventLog(path.join(DATA_DIR, 'logs'));
 // SFTP activity has its own small database, so a successful SFTP request never
 // clones or rewrites the chat database. Merged back here and after any rollback.
 const sftpActivity = sftp.openActivity(DATA_DIR, !!sftpConfig);
@@ -223,11 +242,27 @@ const gate = new DurabilityGate(storage, DB);
 gate.afterRollback = () => sftpActivity?.apply(DB.users);
 // Read before the storage gate so a slow upload does not hold the writer lock.
 app.post('/api/upload/chunk', receiveChunk);
+// Mounted here, ahead of the gate; the agents are built once storage is loaded.
+let agentRouter;
+app.use('/api/admin/agent', (req, res, next) => agentRouter(req, res, next));
 app.use('/api', gate.middleware());
 // Apply retained history cutoff before any restored/restarted history can be served.
 DB.messages = DB.messages.filter(message => message.timestamp >= calendarCutoff(Date.now(), storage.settings().messageRetentionMonths));
-storage.save(DB);
 const adminCredentials = storage.administrator(loadAdminCredentials());
+const agentConfig = require('./agent/config').readAgentConfig();
+const botAccount = prepareBotAccount({ state: DB, config: agentConfig, adminUsername: adminCredentials?.username,
+    newUserId: () => generateId('user'), hashPassword });
+storage.save(DB);
+const agents = createAgents({
+    state: DB, gate, storage, dataDir: DATA_DIR, eventLog, account: botAccount, config: agentConfig,
+    userName: userId => getUserName(userId), post: postBotMessage,
+    cutoff: () => calendarCutoff(Date.now(), storage.settings().messageRetentionMonths),
+});
+agentRouter = agents.agentRoutes(req => {
+    const session = findSession(DB.adminSessions, bearer(req));
+    return session && session.expiresAt > Date.now() ? session.username : null;
+});
+if (botAccount.conflict) console.warn('[AGENT] The name "agent" is in use; the chat assistant is off');
 
 // Broadcasts, room changes and disconnects are published only after SQL commit.
 const originalEmit = io.emit.bind(io);
@@ -289,9 +324,10 @@ function findUserById(userId) {
 
 function findActiveUserById(userId, now = Date.now()) {
     const user = findUserById(userId);
-    if (!user) return null;
+    // An assistant that is off cannot be found, messaged or added.
+    if (!user || (user.bot && !agents.bot)) return null;
     if (sftp.expired(user, ACCOUNT_INACTIVITY_MS, now)) {
-        try { deleteAccount(userId, 'inactive'); } catch { console.error('[ACCOUNT] Expired account archive failed'); }
+        try { deleteAccount(userId, 'inactive'); } catch { reportError('[ACCOUNT] Expired account archive failed'); }
         return null;
     }
     return user;
@@ -300,7 +336,7 @@ function findActiveUserById(userId, now = Date.now()) {
 function purgeInactiveUsers(now = Date.now()) {
     for (const user of Object.values(DB.users)) {
         if (user.deletedAt || sftp.expired(user, ACCOUNT_INACTIVITY_MS, now)) {
-            try { deleteAccount(user.userId, 'inactive'); } catch { console.error('[ACCOUNT] Inactive account archive failed; will retry'); }
+            try { deleteAccount(user.userId, 'inactive'); } catch { reportError('[ACCOUNT] Inactive account archive failed; will retry'); }
         }
     }
 }
@@ -364,7 +400,7 @@ function releaseExpiredBytes() {
         try {
             safePath(DATA_DIR, path.relative(DATA_DIR, location));
             fs.rmSync(location, { force: true });
-        } catch { console.error('[FILES] Expired file removal failed; will retry'); }
+        } catch { reportError('[FILES] Expired file removal failed; will retry'); }
     }
 }
 
@@ -402,7 +438,7 @@ function expireCompletedFiles(now = Date.now()) {
                     // Keep the original bytes; retry never depends on an uncommitted rename.
                 } catch {}
             }
-            console.error('[FILES] Expiry archive failed; will retry');
+            reportError('[FILES] Expiry archive failed; will retry');
         }
     }
 }
@@ -559,8 +595,9 @@ async function runLifecycle(now = Date.now()) {
         expireCompletedFiles(now);
     });
     await gate.exclusive(releaseExpiredBytes);
+    await gate.exclusive(() => { try { agents.sweep(); } catch { reportError('[AGENT] Memory cleanup failed; will retry'); } });
     await gate.run(async () => {
-        try { await runArchiveJobs(now); } catch { console.error('[ARCHIVE] Scheduled archive failed; will retry'); }
+        try { await runArchiveJobs(now); } catch { reportError('[ARCHIVE] Scheduled archive failed; will retry'); }
     });
 }
 
@@ -616,10 +653,10 @@ function cleanupStaleUploads(now = Date.now()) {
 
 // Upload sessions are memory-only, so temp data left by a restart is not resumable.
 cleanupStaleUploads();
-const background = work => { if (gate.busy) return; return gate.run(work).catch(() => console.error('[STORAGE] Background operation failed; retained for retry')); };
+const background = work => { if (gate.busy) return; return gate.run(work).catch(() => reportError('[STORAGE] Background operation failed; retained for retry')); };
 const uploadCleanupTimer = setInterval(() => background(cleanupStaleUploads), UPLOAD_CLEANUP_INTERVAL_MS);
 uploadCleanupTimer.unref?.();
-const lifecycle = () => runLifecycle().catch(() => console.error('[ACCOUNT] Lifecycle unavailable; will retry'));
+const lifecycle = () => runLifecycle().catch(() => reportError('[ACCOUNT] Lifecycle unavailable; will retry'));
 lifecycle();
 let lifecyclePending = false;
 const lifecycleTimer = setInterval(() => {
@@ -630,7 +667,13 @@ const lifecycleTimer = setInterval(() => {
 lifecycleTimer.unref?.();
 
 const maintenance = require('./maintenance');
-const maintenanceTimer = setInterval(() => gate.exclusive(() => maintenance.runDue(storage, DB)).catch(() => console.error('[STORAGE] Maintenance unavailable')), 60_000);
+async function runMaintenance() {
+    const before = storage.settings().status.backup?.lastAttempt;
+    await maintenance.runDue(storage, DB);
+    const backup = storage.settings().status.backup;
+    if (backup?.error && backup.lastAttempt !== before) eventLog.write('backup_failed', { code: 'scheduled backup failed' });
+}
+const maintenanceTimer = setInterval(() => gate.exclusive(runMaintenance).catch(() => reportError('[STORAGE] Maintenance unavailable')), 60_000);
 maintenanceTimer.unref?.();
 
 // SFTP control is loopback-only with a dedicated secret, never a website bearer token.
@@ -720,7 +763,10 @@ function sftpControl(action, body) {
     bucket.count += 1; sftpAuthFailures.set(key,bucket);
     for (const [name,item] of sftpAuthFailures) if (item.until <= now) sftpAuthFailures.delete(name);
     if (sftpAuthFailures.size > 4096) return null;
-    if (!passwordMatches(user.passwordHash,password)) return null;
+    if (!passwordMatches(user.passwordHash,password)) {
+        eventLog.write('login_failed', { kind: 'sftp', reason: 'wrong password', username: user.username, ip: String(ip || '') });
+        return null;
+    }
     sftpAuthFailures.delete(key);
     return {...sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS),upstreamPassword:sftp.ticket(user,now),authVersion:user.authVersion || 0};
 }
@@ -736,11 +782,21 @@ app.post('/internal/sftp/:action', async (req,res) => {
 
 // --- API Endpoints ---
 
+// The name is logged only if it looks like one, so a password typed into the
+// wrong box is unlikely to be kept. The address is the one the proxy saw.
+function loginFailed(req, kind, username, reason) {
+    eventLog.write('login_failed', { kind, reason, ip: clientAddress(req),
+        username: typeof username === 'string' && /^[A-Za-z0-9_.-]{1,32}$/.test(username) ? username : undefined });
+}
+
 // Existing accounts can sign in; new accounts require a single-use invitation.
 app.post('/api/login', createRateLimiter({
     windowMs: 15 * 60_000,
     limit: 10,
-    onLimit: () => console.warn('[AUTH] Login rejected (429): rate limit exceeded')
+    onLimit: req => {
+        console.warn('[AUTH] Login rejected (429): rate limit exceeded');
+        loginFailed(req, 'user', req.body?.username, 'rate limit');
+    }
 }), (req, res) => {
     try {
         const { username, password } = req.body || {};
@@ -762,9 +818,10 @@ app.post('/api/login', createRateLimiter({
         }
 
         if (user) {
-            if (loginFailures.blocked(`user:${username}`, res)) return;
-            if (!passwordMatches(user.passwordHash, password)) {
+            if (loginFailures.blocked(`user:${username}`, res)) return loginFailed(req, 'user', username, 'account locked');
+            if (user.bot || !passwordMatches(user.passwordHash, password)) {
                 loginFailures.fail(`user:${username}`);
+                loginFailed(req, 'user', username, 'wrong password');
                 console.warn('[AUTH] Login rejected (401): invalid password');
                 return res.status(401).json({ error: "Invalid password" });
             }
@@ -776,10 +833,12 @@ app.post('/api/login', createRateLimiter({
                 console.warn('[AUTH] Login rejected (400): new-account credentials invalid');
                 return res.status(400).json({ error: 'New accounts need a 3–32 character username and password of at least 8 characters' });
             }
+            if (isReservedName(username)) return res.status(400).json({ error: 'This username is reserved' });
             cleanupInvites(now);
             const inviteCode = typeof req.body.inviteCode === 'string' ? req.body.inviteCode : '';
             const invite = lookup(DB.invites, inviteCode);
             if (!invite || invite.expiresAt <= now || (invite.createdBy !== 'admin' && !findUserById(invite.createdBy))) {
+                loginFailed(req, 'user', username, 'no such account or invitation');
                 return res.status(400).json({ error: 'A valid invitation code is required' });
             }
             delete DB.invites[inviteCode];
@@ -810,17 +869,20 @@ app.post('/api/login', createRateLimiter({
             expiresAt: now + EXPIRY_MS
         });
     } catch (err) {
+        req.errorName = err?.name;
         console.error('[AUTH] Login failed (500)');
         res.status(500).json({ error: "Internal Server Error during login" });
     }
 });
 
-app.post('/api/admin/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 10 }), (req, res) => {
+app.post('/api/admin/login', createRateLimiter({ windowMs: 15 * 60_000, limit: 10,
+    onLimit: req => loginFailed(req, 'admin', req.body?.username, 'rate limit') }), (req, res) => {
     const { username, password } = req.body || {};
-    if (loginFailures.blocked('admin', res)) return;
+    if (loginFailures.blocked('admin', res)) return loginFailed(req, 'admin', username, 'account locked');
     if (!adminCredentials || typeof username !== 'string' || typeof password !== 'string' ||
         username !== adminCredentials.username || !passwordMatches(adminCredentials.passwordHash, password)) {
         loginFailures.fail('admin');
+        loginFailed(req, 'admin', username, 'wrong credentials');
         return res.status(401).json({ error: 'Invalid administrator credentials' });
     }
     const token = crypto.randomBytes(32).toString('hex');
@@ -843,6 +905,26 @@ app.post('/api/admin/storage', (req, res) => {
 app.post('/api/admin/logout', (req, res) => {
     delete DB.adminSessions[bearer(req)];
     res.status(204).end();
+});
+
+app.get('/api/admin/agent', (req, res) => {
+    res.set('Cache-Control', 'no-store').json(agents.adminStatus(req.adminUser));
+});
+app.get('/api/admin/agent/reminders', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ reminders: agents.reminders(), pending: agents.sites.list().pending });
+});
+app.post('/api/admin/agent/memory/clear', (req, res) => {
+    const { kind, id } = req.body || {};
+    if (!agents.memory.clear(kind, id)) return res.status(404).json({ error: 'No such memory' });
+    eventLog.write('memory_cleared', { kind });
+    res.set('Cache-Control', 'no-store').json({ success: true });
+});
+
+// Which sites the agents may contact.
+app.post('/api/admin/agent/sites', (req, res) => {
+    const { host, status } = req.body || {};
+    if (!agents.sites.set(host, status, req.adminUser)) return res.status(400).json({ error: 'Give a host name and approved, denied or removed' });
+    res.set('Cache-Control', 'no-store').json({ sites: agents.sites.list() });
 });
 
 app.post('/api/admin/invites', (req, res) => {
@@ -872,11 +954,11 @@ app.get('/api/admin/invites/:id/code', (req, res) => {
 
 app.get('/api/admin/users', (req,res) => {
     const healthy = !!sftpConfig && sftpHealth.serviceUp && Date.now() - sftpHealth.at <= 2500 && !sftpHealth.error;
-    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:sftpUsage(user),sftpAccess:sftp.accessState(user),sftpRequestedAt:user.sftpRequestedAt || null}))});
+    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt && !user.bot).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:sftpUsage(user),sftpAccess:sftp.accessState(user),sftpRequestedAt:user.sftpRequestedAt || null}))});
 });
 app.post('/api/admin/users/:userId/policy', (req,res) => {
     const user = findActiveUserById(req.params.userId);
-    if (!user) return res.status(404).json({error:'Active account not found'});
+    if (!user || user.bot) return res.status(404).json({error:'Active account not found'});
     let policy;
     try { policy = sftp.validatePolicy(req.body); } catch (error) { return res.status(400).json({error:error.message}); }
     Object.assign(user,policy,{sftpPolicyChangedAt:Date.now(),sftpPolicyChangedBy:req.adminUser});
@@ -887,7 +969,7 @@ app.post('/api/admin/users/:userId/policy', (req,res) => {
 // account's space and files; only account deletion or expiry removes them.
 app.post('/api/admin/users/:userId/sftp', (req,res) => {
     const user = findActiveUserById(req.params.userId);
-    if (!user) return res.status(404).json({error:'Active account not found'});
+    if (!user || user.bot) return res.status(404).json({error:'Active account not found'});
     const {access, quotaBytes} = req.body || {};
     if (!['approved','declined','off'].includes(access) || (quotaBytes !== undefined && (access !== 'approved' || !sftp.validQuota(quotaBytes)))) {
         return res.status(400).json({error:'Provide access approved, declined or off, with an integer quotaBytes only when approving'});
@@ -996,10 +1078,11 @@ function createNewUser(username, password) {
 
 function deleteAccount(userId, reason = 'manual') {
     const user = Object.values(DB.users).find(item => item.userId === userId);
-    if (!user) return false;
+    if (!user || user.bot) return false;
     const existingPending = DB.pendingAccountArchives[userId];
     if (user.deletedAt && !existingPending) return false;
     removeAvatar(user);
+    gate.defer(() => { try { agents.memory.removeUser(userId); } catch { reportError('[AGENT] Memory cleanup failed; will retry'); } });
     const relations = existingPending?.relations || Object.fromEntries(Object.entries(DB.dmRelations).filter(([, relation]) => relation.requesterId === userId || relation.recipientId === userId));
     const entry = existingPending || {
         user: { ...user },
@@ -1044,7 +1127,7 @@ function deleteAccount(userId, reason = 'manual') {
         DB.archivedUsers[userId] = entry;
         delete DB.pendingAccountArchives[userId];
         if (DB.users[user.username]?.userId === userId) delete DB.users[user.username];
-    } catch { console.error('[ACCOUNT] Archive mirror pending; durable tombstone retained for retry'); }
+    } catch { reportError('[ACCOUNT] Archive mirror pending; durable tombstone retained for retry'); }
     return true;
 }
 
@@ -1137,7 +1220,9 @@ app.post('/api/profile/username', credentialLimit, (req, res) => {
     }
     const user = findUserById(req.userId);
     if (!confirmPassword(user, currentPassword, res)) return;
-    if (usernameTaken(username, req.userId)) return res.status(409).json({ error: 'Username is already in use' });
+    if (usernameTaken(username, req.userId) || (isReservedName(username) && !isReservedName(user.username))) {
+        return res.status(409).json({ error: 'Username is already in use' });
+    }
     if (username !== user.username) {
         user.sftpName = sftp.loginName(user);
         delete DB.users[user.username];
@@ -1211,6 +1296,10 @@ app.post('/api/profile/sftp/request', sftpRequestLimit, (req, res) => {
         user.sftpRequestedAt = Date.now();
     }
     res.json(ownSftp(user));
+});
+
+app.get('/api/agent', (req, res) => {
+    res.set('Cache-Control', 'no-store').json(agents.publicStatus());
 });
 
 app.get('/api/users/profiles', (req, res) => {
@@ -1740,6 +1829,41 @@ app.get('/api/messages', (req, res) => {
 });
 
 
+// Call inside a storage transaction: delivery happens after commit.
+function publishMessage(message, { toSelf = false, pendingOnly = false } = {}) {
+    // Do not log conversation identities or contents.
+    // Inject file meta for broadcast
+    if (message.fileId && DB.files[message.fileId]) {
+        message.fileName = DB.files[message.fileId].originalName;
+        message.fileSize = DB.files[message.fileId].size;
+        message.fileExpired = false;
+    }
+    if (message.targetType === 'public') io.emit('message:new', message);
+    else if (message.targetType === 'group') io.to(`group:${message.targetId}`).emit('message:new', message);
+    // One emit for a self message, so no tab receives it twice.
+    else if (toSelf || pendingOnly) io.to(`user:${message.senderId}`).emit('message:new', message);
+    else {
+        io.to(`user:${message.senderId}`).emit('message:new', message);
+        io.to(`user:${message.targetId}`).emit('message:new', message);
+    }
+}
+
+// The assistant's replies: the same durable write as a user's message.
+async function postBotMessage(targetType, targetId, content, saved) {
+    await gate.run(() => {
+        const botId = agents.bot?.userId;
+        if (!botId) return;
+        if (targetType === 'private' && !findUserById(targetId)) return;
+        if (targetType === 'group' && !DB.groups.some(group => group.id === targetId && group.members.includes(botId))) return;
+        const message = { senderId: botId, targetId, targetType, content, fileId: null, id: generateId('msg'), timestamp: Date.now(),
+            // Set only here: clients never embed anything from these.
+            bot: true };
+        DB.messages.push(message);
+        publishMessage(message);
+        if (saved) gate.defer(() => saved(message));
+    });
+}
+
 // --- Socket.io ---
 io.use((socket, next) => {
   gate.run(() => {
@@ -1821,7 +1945,8 @@ io.on('connection', (socket) => {
 
         let relation;
         let isFirstRequestMessage = false;
-        if (msg.targetType === 'private' && !toSelf) {
+        // The assistant takes messages without a friend request or pending limit.
+        if (msg.targetType === 'private' && !toSelf && !agents.isBot(msg.targetId)) {
             const key = relationKey(socket.userId, msg.targetId);
             relation = DB.dmRelations[key];
             if (relation?.status === 'rejected') { ack({ ok: false, error: DM_FAILURE_TEXT, code: 'friend_request_not_accepted' }); return; }
@@ -1841,23 +1966,9 @@ io.on('connection', (socket) => {
         DB.messages.push(fullMsg);
         if (isFirstRequestMessage) relation.requestMessageId = fullMsg.id;
 
-        // Do not log conversation identities or contents.
-
-        // Inject file meta for broadcast
-        if (fullMsg.fileId && DB.files[fullMsg.fileId]) {
-            fullMsg.fileName = DB.files[fullMsg.fileId].originalName;
-            fullMsg.fileSize = DB.files[fullMsg.fileId].size;
-            fullMsg.fileExpired = false;
-        }
-
-        if (msg.targetType === 'public') io.emit('message:new', fullMsg);
-        else if (msg.targetType === 'group') io.to(`group:${msg.targetId}`).emit('message:new', fullMsg);
-        // One emit for a self message, so no tab receives it twice.
-        else if (toSelf || (relation?.status === 'pending' && !isFirstRequestMessage)) io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
-        else {
-            io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
-            io.to(`user:${msg.targetId}`).emit('message:new', fullMsg);
-        }
+        publishMessage(fullMsg, { toSelf, pendingOnly: relation?.status === 'pending' && !isFirstRequestMessage });
+        // After commit; the answer is written later through the same durable path.
+        gate.defer(() => agents.bot?.onMessage(fullMsg));
         ack({ ok: true, messageId: fullMsg.id, pending: relation?.status === 'pending' && !isFirstRequestMessage });
       }).catch(() => { if (typeof acknowledge === 'function') acknowledge({ok:false,error:'Storage unavailable; message not acknowledged'}); });
     });
@@ -1875,6 +1986,7 @@ app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
     const errorMsg = '[SERVER] Unhandled request error\n';
     console.error('[SERVER] Unhandled request error');
+    req.errorName = err?.name;
     try {
         fs.appendFileSync(path.join(__dirname, 'server_error.log'), errorMsg, { mode: 0o600 });
     } catch (e) { /* ignore log write error */ }

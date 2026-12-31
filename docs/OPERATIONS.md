@@ -131,3 +131,31 @@ Upgrading a setup from before the hardening: restart the website and the supervi
 ## Public server
 
 Setup files and backup procedure for an internet-facing host: [deploy/vm](../deploy/vm/README.md).
+
+## Agents
+
+Off unless configured. Server setup, log access and web access:
+[deploy/vm](../deploy/vm/README.md#agents).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NVIDIA_API_KEY` | none | Turns the agents on |
+| `AGENT_BASE_URL` | `https://integrate.api.nvidia.com/v1` | https, or http on loopback |
+| `AGENT_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | Main model |
+| `AGENT_VISION_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Empty turns images off |
+| `AGENT_REQUESTS_PER_MINUTE` | 40 (maximum) | All model requests |
+| `AGENT_USER_REQUESTS_PER_MINUTE` | 5 | Bot requests per user |
+| `AGENT_BOT_TIMEOUT_MS`, `AGENT_ADMIN_TIMEOUT_MS` | 60000, 120000 | Per answer |
+| `AGENT_IMAGE_MAX_BYTES` | 4 MiB | Largest image sent |
+| `AGENT_NGINX_LOG_DIR`, `AGENT_PORT_LOG_DIR` | `/var/log/nginx`, `/var/log/incoming` | Read only |
+| `TAVILY_API_KEY` | none | Web search; without it search is unavailable |
+| `AGENT_SEARCH_PROVIDER`, `AGENT_SEARCH_URL` | `tavily`, its API | Search service |
+
+| Symptom | Check |
+| --- | --- |
+| "The agent is off" | The reason shown: key missing or Node too old |
+| Bot off | An account already named `agent` |
+| Web search unavailable | `TAVILY_API_KEY` |
+| "needs administrator approval" | Approve the host in Admin > Agent, then ask again |
+| Logs unavailable | Read permission for the server account |
+| Short "cannot answer" replies | Model errors or limits; the server log shows the status code only |

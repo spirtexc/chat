@@ -128,3 +128,17 @@ Loopback-only `POST /internal/sftp/auth` and `/internal/sftp/tick` use a dedicat
 ### Internal SFTP activity arbitration (operator-private)
 
 `POST /internal/sftp/gateway-auth`, `/auth`, `/begin` and `/finish` require the dedicated loopback bearer secret, never user/admin tokens. Gateway-auth, auth, begin and finish refuse accounts without approved access. Gateway-auth verifies website password and returns a five-second one-use upstream credential plus descriptor. Auth only redeems that credential for SFTPGo, never the website password. Begin/finish take `username` and immutable `space`; begin returns a random two-second operation `token` only for an active managed generation. Finish additionally takes `token` and Boolean `success`: accepted successful results commit `lastActivityAt` before HTTP acknowledgement; failures release without refresh. Replayed, expired or wrong-generation admissions return 403; storage/control errors fail closed. New admission after the original deadline is denied even if another request is in flight. Lifecycle expiry temporarily respects bounded admitted work, not idle sessions. REST tick connection timestamps no longer refresh activity. See [SFTP flow](SFTP.md).
+
+## Agents
+
+| Route | Access | Result |
+| --- | --- | --- |
+| `GET /api/agent` | signed-in user | `{enabled, userId, username, web}` |
+| `GET /api/admin/agent` | administrator | `{enabled, reason, model, visionModel, web:{pages,search}, sites:{approved,denied,pending}, memory:[{kind,id,name,bytes}], bot:{enabled,reason}, history, reads}` |
+| `GET /api/admin/agent/reminders` | administrator | `{reminders:[{id, level, text, at}], pending:[{host, status, by, name, url, at}]}` |
+| `POST /api/admin/agent/memory/clear` | administrator | Body `{kind: "dm" or "group", id}`. 401, 404 |
+| `POST /api/admin/agent/sites` | administrator | Body `{host, status}`: `approved`, `denied` or `removed`, one exact host name. Returns `{sites}`. 400, 401 |
+| `POST /api/admin/agent/ask` | administrator | Body `{question, privateAccess}`; private chats are readable only when `privateAccess` is exactly `true`. Returns the answer item with its `reads` and `actions`. 400 bad question, 401, 409 busy, 502 model failure |
+
+The bot uses the ordinary message events; its messages carry `bot: true`. Registration and renaming refuse
+`agent`; SFTP and admin policy routes answer 404 for the account.

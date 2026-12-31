@@ -7,7 +7,7 @@ import { Avatar, NameTag } from './Avatar';
 import { useT } from '../utils/i18n';
 import { isSavedChat } from '../utils/chat';
 
-export default function ChatWindow({ activeChat, messages, currentUser, profiles, onSendMessage, onAddMember, onViewMembers }) {
+export default function ChatWindow({ activeChat, messages, currentUser, profiles, onSendMessage, onAddMember, onViewMembers, agentNotice }) {
   const t = useT();
   const [uploadProgress, setUploadProgress] = useState(null); // { fileName, percent }
   const { areaRef, contentRef, onScroll, pinToBottom } = useStickyScroll(activeChat ? `${activeChat.type}:${activeChat.id}` : '');
@@ -76,6 +76,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, profiles
           )}
         </div>
       </header>
+      {agentNotice && <p className="agent-notice">{t('agentNotice')}</p>}
 
       <div className="messages-area" ref={areaRef} onScroll={onScroll}>
         <div className="messages-content" ref={contentRef}>
@@ -188,6 +189,17 @@ export default function ChatWindow({ activeChat, messages, currentUser, profiles
             background: var(--accent-color);
             color: white;
             border-color: transparent;
+        }
+
+        .agent-notice {
+          flex-shrink: 0;
+          max-height: 6.5rem;
+          overflow-y: auto;
+          padding: 0.35rem 1rem;
+          font-size: 0.7rem;
+          line-height: 1.4;
+          color: var(--text-secondary);
+          border-bottom: 1px solid var(--bg-tertiary);
         }
 
         .messages-area {

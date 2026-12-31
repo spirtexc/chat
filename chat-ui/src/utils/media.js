@@ -122,6 +122,14 @@ export function soleEmbed(segments) {
   return classifyLink(links[0].value);
 }
 
+// What a message may load by itself. The assistant's messages load nothing: an
+// address it wrote could carry conversation text to another server.
+export function messageEmbeds(message) {
+    const segments = splitLinks(message.content);
+    return message.bot ? { segments, embeds: [], sole: null }
+        : { segments, embeds: embedsFor(segments), sole: soleEmbed(segments) };
+}
+
 // A space to put before pasted text when it would otherwise glue a link onto the
 // link just before the caret.
 export function pasteSeparator(before, pasted) {

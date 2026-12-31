@@ -31,6 +31,7 @@ function App() {
   const [failedMessages, setFailedMessages] = useState([]);
   const [inviteCard, setInviteCard] = useState(null);
   const inviteBusy = useRef(false);
+  const [agentOn, setAgentOn] = useState(false);
   const t = useT();
   const [profiles, updateProfile] = useProfiles(session, session ? [
     session.userId,
@@ -148,6 +149,13 @@ function App() {
       loadChats();
     }
   }, [session, loadChats]);
+
+  useEffect(() => {
+    if (!session) return;
+    chatService.getAgentStatus()
+      .then(status => { if (authService.isCurrentSession(session.token)) setAgentOn(!!status.enabled); })
+      .catch(() => {});
+  }, [session]);
 
   // 3. Poll Messages for Active Chat & Refresh Lists
   useEffect(() => {
@@ -397,6 +405,7 @@ function App() {
 
         <ChatWindow
           activeChat={activeChat}
+          agentNotice={agentOn}
           messages={[...messages, ...failedMessages.filter(m => activeChat && m.targetType === activeChat.type && m.targetId === activeChat.id)]}
           currentUser={session}
           profiles={profiles}
