@@ -56,7 +56,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Not verified:** any real NIM, Tavily or vision call (no key); tool calling on NIM; the admin page and chat notice were not reviewed by you.
 - **To verify:** follow [deploy/vm: Agents](deploy/vm/README.md#agents). Then in Admin > Agent check the reminders, ask "who has <user> contacted?", ask for their messages with the switch off (it must not have them) and on (a record appears). In chat, message `agent` privately, `@agent` in public and in a group you added it to, send it a picture and ask it to search for something: the first try is refused and the site appears in Admin > Agent; approve it (the search service `api.tavily.com` first) and ask again, and deny one.
 - **Workboard:** no card; card tools were not available.
-- **Commit / release:** `8b817fc`, `41797db` on branch `agent`; not pushed, deployed or released.
+- **Commit / release:** `8b817fc`, `41797db`, `289c144` on branch `agent`; not pushed, deployed or released.
 
 ### Admin page name
 
