@@ -54,6 +54,7 @@ Do not say a change is committed, pushed, or released without a real Git commit,
 ## Project facts
 
 - `chat-ui/` is a React 19 + Vite frontend; `chat-server/` is a CommonJS Express 5 + Socket.IO server.
+- New user-facing features are released to beta users first, using the one list the administrator keeps in Admin > Beta; gate them on the server with `isBetaUser` ([`chat-server/beta.js`](chat-server/beta.js)).
 - The server currently listens on `127.0.0.1:3000`; Vite proxies API and WebSocket traffic to it.
 - Current implementation and known gaps are described in `docs/PRODUCT.md`, `docs/API.md`, and `docs/SECURITY.md`. Treat source code as evidence of current behavior and label desired behavior separately.
 - Do not expose this prototype publicly or use it for sensitive data until the security blockers are resolved.

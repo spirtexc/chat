@@ -137,6 +137,9 @@ Setup files and backup procedure for an internet-facing host: [deploy/vm](../dep
 Off unless configured. Server setup, log access and web access:
 [deploy/vm](../deploy/vm/README.md#agents).
 
+The chat account `agent` answers only the users listed in Admin > Beta. The list
+is empty after an upgrade, so add users there; no restart is needed.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NVIDIA_API_KEY` | none | Turns the agents on |
@@ -155,6 +158,7 @@ Off unless configured. Server setup, log access and web access:
 | --- | --- |
 | "The agent is off" | The reason shown: key missing or Node too old |
 | Bot off | An account already named `agent` |
+| Bot says it is not open to the user | Add them in Admin > Beta |
 | Web search unavailable | `TAVILY_API_KEY` |
 | "needs administrator approval" | Approve the host in Admin > Agent, then ask again |
 | Logs unavailable | Read permission for the server account |

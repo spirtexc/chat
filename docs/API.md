@@ -117,9 +117,11 @@ Durable mutation responses and success socket events follow a cross-database com
 
 ## Optional per-user SFTP / administrator user policies
 
-`GET /api/admin/users` requires existing administrator authentication and returns `{sftp:{enabled,available,lastReportAt,error},users:[{userId,username,createdAt,lastActivityAt,expiresAt,expired,neverExpires,quotaBytes,usedBytes,sftpAccess,sftpRequestedAt}]}`. `expiresAt:null` means Never expires; `usedBytes:null` means not currently measured, not zero. No passwords, homes, website tokens or service credentials are returned.
+`GET /api/admin/users` requires existing administrator authentication and returns `{sftp:{enabled,available,lastReportAt,error},users:[{userId,username,createdAt,lastActivityAt,expiresAt,expired,neverExpires,quotaBytes,usedBytes,sftpAccess,sftpRequestedAt,beta}]}`. `expiresAt:null` means Never expires; `usedBytes:null` means not currently measured, not zero. No passwords, homes, website tokens or service credentials are returned.
 
 `POST /api/admin/users/:userId/sftp` is administrator-only and accepts `{access, quotaBytes?}`. `access:"approved"` opens SFTP or changes the size (`quotaBytes` as below; default: the account's saved size, else 5,000,000,000). `"declined"` needs a pending request and `"off"` needs approved access, else 409. `quotaBytes` with either of those, or any other value, is 400; an absent or expired account is 404. Turning off keeps the files. Returns `{success,sftpAccess,quotaBytes}`. [States](SFTP.md#access-on-request).
+
+`POST /api/admin/users/:userId/beta` is administrator-only and accepts `{beta: boolean}`: adds the account to or removes it from the [beta users](PRODUCT.md#beta-users-staged-rollout-implemented-not-activated), effective at once, and returns `{success,beta}`. 400 for any other value, 401 without the administrator token, 404 for an absent or expired account and for `agent`.
 
 `POST /api/admin/users/:userId/policy` accepts `{neverExpires:boolean,quotaBytes:integer}` (1–1,000,000,000,000,000 bytes). It requires an active account/admin, persists actor/time on that user, and returns success plus application timing. 400 rejects malformed policy, 404 rejects absent/expired accounts, 401 denies ordinary/anonymous users. It does not refresh user activity. Removing Never expires can immediately make an old inactivity deadline due.
 
@@ -140,5 +142,5 @@ Loopback-only `POST /internal/sftp/auth` and `/internal/sftp/tick` use a dedicat
 | `POST /api/admin/agent/sites` | administrator | Body `{host, status}`: `approved`, `denied` or `removed`, one exact host name. Returns `{sites}`. 400, 401 |
 | `POST /api/admin/agent/ask` | administrator | Body `{question, privateAccess}`; private chats are readable only when `privateAccess` is exactly `true`. Returns the answer item with its `reads` and `actions`. 400 bad question, 401, 409 busy, 502 model failure |
 
-The bot uses the ordinary message events; its messages carry `bot: true`. Registration and renaming refuse
+The bot uses the ordinary message events; its messages carry `bot: true`. A sender who is not a beta user gets a fixed notice instead of an answer (at most one a minute per conversation). Registration and renaming refuse
 `agent`; SFTP and admin policy routes answer 404 for the account.

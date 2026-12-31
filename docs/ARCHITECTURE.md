@@ -92,6 +92,7 @@ browser -> chat server -> Pi agent -> NVIDIA NIM
   only in a request with the switch on.
 - `bot.js` starts after a message is committed and posts its reply through the
   same durable path as other messages.
+- `bot.js` answers only beta users (`../beta.js`, a flag on the account record).
 - `sites.js` is the site list, checked by `web.js` before every request and
   redirect, before the name is looked up. `web.js` also checks and pins every
   address. The list is `agent/sites.json`; changes are appended to

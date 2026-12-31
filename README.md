@@ -34,7 +34,8 @@ You can ask an agent for a feature in plain language—no need to choose files o
 
 ## Agents
 
-Optional: an administrator assistant and a chat account `agent`, off without an
+Optional: an administrator assistant and a chat account `agent` (only for the
+[beta users](docs/PRODUCT.md#beta-users-staged-rollout-implemented-not-activated) picked in Admin > Beta), off without an
 NVIDIA API key (Node 22.19+). Behavior: [product](docs/PRODUCT.md#agents-implemented-not-verified-against-a-real-model-or-activated);
 setup: [operations](docs/OPERATIONS.md#agents). Locally, set `NVIDIA_API_KEY`
 before starting the server (`TAVILY_API_KEY` for web search). The agents contact only

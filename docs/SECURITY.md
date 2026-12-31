@@ -136,6 +136,13 @@ stays in the server environment; failed sign-ins and errors are logged without
 passwords, tokens or message text; the agents contact only hosts the
 administrator approved, checked in the server on every request and redirect.
 
+The chat assistant answers [beta users](PRODUCT.md#beta-users-staged-rollout-implemented-not-activated)
+only, checked in `agent/bot.js` before any command, limit, model call or memory
+write; the list is changed only through an administrator route. This narrows who
+can call the bot, not what it reads: other people's messages in the same public
+or group chat still reach the model as context. A request already queued when
+someone is removed is still answered.
+
 Limits that remain:
 
 - **Prompt injection.** Messages, names, log lines, memory, images and web pages

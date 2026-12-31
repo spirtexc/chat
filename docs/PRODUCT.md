@@ -112,6 +112,30 @@ Admin Storage & maintenance now has populated project-relative backup location, 
 
 An account has no SFTP until the user's request is approved (or the administrator approves it unasked) with a size, default 5 decimal GB; it then uses its website credentials for its isolated space. The profile panel shows the decision and the total, used and remaining space. Admin → Users & SFTP lists pending requests first (with a count in the navigation), can approve, decline, resize and turn access off (files are kept), and lists creation/shared activity/effective expiry, per-user capacity, measured logical usage and Never expires. Website and successful SFTP activity share inactivity expiry. Expiry revokes sessions and deletes personal files without retention; personal bytes are excluded from website backup/restore. Faults show unavailable usage and stop SFTP access; physical deletion can remain pending during authority/filesystem failures. [Behavior, setup and activation gate](SFTP.md). No live service or public listener was enabled.
 
+## Beta users: staged rollout (implemented; not activated)
+
+New user-facing features go to beta users first. The administrator picks them in
+Admin > Beta; one list serves every such feature, and it starts empty. Changes
+apply to the next message, without a restart. Membership is stored on the account:
+it survives restarts and backups, stops working when the account is deleted or
+expires, and returns if the account is restored. A new account is never on it.
+Source: `chat-server/beta.js`.
+
+Gated today: only the chat account `agent`. The administrator's Agent page is not
+affected. For anyone not on the list (the last three points are proposed defaults
+the owner did not object to):
+
+- A private message or `@agent` to the bot, including `/memory`, gets a fixed
+  "not open to you yet" notice: no model call, no request limit used, nothing
+  written to memory. At most one notice a minute per user and conversation;
+  further messages get no answer.
+- Replies to beta users in public and groups are ordinary messages everyone reads.
+- Removing someone keeps their memory, but they cannot list or delete it until
+  added again (the administrator can clear it in Admin > Agent).
+
+Their public and group messages can still be among the last 20 that the bot reads
+when a beta user calls it, so the notice about NVIDIA is still shown to everyone.
+
 ## Agents (implemented; not verified against a real model or activated)
 
 Both need `NVIDIA_API_KEY` and Node 22.19 or newer; without them they are off,
@@ -119,7 +143,7 @@ the admin page says why, and chat is unchanged. Source: `chat-server/agent/`.
 
 | Behavior | Administrator agent | Chat account `agent` |
 | --- | --- | --- |
-| Where | Admin > Agent | Private chat; `@agent` in public or in a group it was added to |
+| Where | Admin > Agent | Private chat; `@agent` in public or in a group it was added to; [beta users](#beta-users-staged-rollout-implemented-not-activated) only |
 | Sees | Server event log, nginx and port logs, accounts, contacts without content, reminders | The last 20 messages of that conversation (each cut to 500 characters) and its own memory of it |
 | Private messages | Only for a question with the switch on; each read is recorded | Only its own chat with that user |
 | Web | Search and page reading on approved sites; none for a question with the private chat switch on | Search and pages from results or the triggering message, on approved sites |

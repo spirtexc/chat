@@ -6,15 +6,23 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ### Beta users: staged rollout
 
-- **Status:** Questions
+- **Status:** Needs your verification
 - **Request (2026-12-31):** "分批上线 用户 admin上一个beta tap 挑到的用户会是beta": roll out in stages; the admin page gets a Beta tab, and the users picked there are beta users.
-- **Questions:**
-  1. Which features are beta-only first: only the chat bot `agent` (@ in public, group and private chat, and `/memory`)? Proposed: yes, and the administrator's own Agent tab is unaffected.
-  2. What does a non-beta user get when they @ `agent`? Proposed: a short fixed notice that it is not open to them yet, without a model call.
-  3. In public and group chats, may non-beta users see the replies a beta user asked for? Proposed: yes, they are ordinary messages.
-  4. One Beta list for all future features, or a separate list per feature? Proposed: one list.
-- **Progress:** Not started.
-- **Commit:** Not committed.
+- **Answer (2026-12-31):** "同一个名单": one beta list for all features; future features also go to beta users first.
+- **Proposed defaults the owner did not object to:** only the chat bot `agent` is gated (@ in public, group and private chat, and `/memory`), and the administrator's own Agent tab is unaffected; a non-beta user gets a short fixed notice without a model call; replies to beta users in public and group chats are visible to everyone.
+- **Behavior summary:** the administrator adds and removes beta users in Admin > Beta. The list starts empty. The server lets only those accounts use `agent`; changes apply at once.
+- **Acceptance criteria:**
+  - Only the administrator can see or change the list.
+  - A non-beta user gets the notice, at most once a minute per conversation, with no model call, no limit used and nothing in memory.
+  - Membership survives restarts, goes with a deleted or expired account and returns on restore.
+  - Removing a user keeps their memory.
+  - The tab works at phone width.
+- **Choices made in implementation (change any of them):** a removed user cannot list or delete their memory until added again; the NVIDIA notice on the chat page stays for everyone, because their public and group messages can still be context for a beta user's question; the admin tab is in English like the rest of the console.
+- **Progress:** Implemented, not deployed. Checked on Windows (Node 24.13.0): the two agent test files, 28 of 29 pass (the image test fails as it does without this change); full server suite has no failures that the previous commit does not have; UI tests 37/37; build passes; lint of `src` and `tests` shows only the earlier `Sidebar.jsx` error; Beta tab tried in a browser at 375 px against a local server.
+- **Not verified:** a real model reply to a beta user (no key); your review of the tab.
+- **To verify:** after deployment, open Admin > Beta. Before adding anyone, send `agent` a message from a test account: it should answer that it is not open yet. Add the account and send again: it answers. Remove it: the notice returns.
+- **Workboard:** no card; card tools were not available.
+- **Commit:** `acd03ba` on branch `agent`; not pushed, deployed or released.
 
 ### Agent features
 

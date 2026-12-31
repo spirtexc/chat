@@ -83,6 +83,9 @@ a model key. Nothing here has been applied to a server or verified on one.
    After the next log rotation, check with `sudo getfacl` that new files are still
    readable. Without access the agent reports these logs as unavailable.
 
+The chat account `agent` answers only users added in Admin > Beta; the list starts
+empty.
+
 ### Web search and page reading
 
 These run inside the chat server and reach only hosts approved in Admin > Agent
