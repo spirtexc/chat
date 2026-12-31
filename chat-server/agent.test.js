@@ -262,6 +262,63 @@ test('memory stays with its own private chat or group and goes with the account'
     assert.ok(!(s.memoryFile('group', one.id) || '').includes('GROUPONE-WORD'));
 });
 
+test('memory commands: list and delete, per conversation, without the model', async t => {
+    const s = await start(t, { env: { AGENT_USER_REQUESTS_PER_MINUTE: '6' } });
+    const alice = await s.register('alice'), bob = await s.register('bob');
+    const group = (await s.api('/api/groups', { token: alice.token, body: { name: 'team' } })).data;
+    for (const inputId of ['agent', 'bob']) await s.api(`/api/groups/${group.id}/members`, { token: alice.token, body: { inputId } });
+    s.fake.plan = () => ({ text: 'noted' });
+    const dm = (user, text) => s.talk(user, 'private', s.bot, text);
+    const inGroup = (user, text) => s.talk(user, 'group', group.id, text);
+    const prompt = () => flat(s.fake.requests.at(-1).body);
+    await dm(alice, 'APPLE fact'); await dm(alice, 'BANANA fact'); await dm(alice, 'CHERRY fact');
+    await dm(bob, 'BOBWORD fact');
+    await inGroup(alice, '@agent GROUPWORD fact');
+    await until(() => s.memoryFile('group', group.id), 'group memory');
+
+    let calls = s.fake.requests.length;
+    const list = (await dm(alice, '/memory')).content;
+    assert.match(list, /#3 CHERRY fact → noted\n#2 BANANA fact → noted\n#1 APPLE fact/);
+    assert.ok(!list.includes('BOBWORD') && !list.includes('GROUPWORD'));
+    assert.match((await dm(alice, '/memory delete 2')).content, /#2/);
+    assert.match((await dm(alice, '/memory 删除 2')).content, /No entry/, 'numbers are never reused or shifted');
+    assert.match((await dm(alice, '/memory')).content, /#3 CHERRY[^\n]*\n#1 APPLE/);
+    assert.match((await dm(bob, '/memory')).content, /^[^\n]*\n#1 BOBWORD/);
+    assert.equal(s.fake.requests.length, calls, 'no model call');
+
+    await dm(alice, 'what now');
+    assert.ok(prompt().includes('APPLE') && prompt().includes('CHERRY') && !prompt().includes('BANANA'), 'gone from notes and recent messages');
+    assert.ok(!prompt().includes('/memory'), 'commands are not context');
+    assert.ok((await s.messages(alice, 'private', s.bot)).some(message => message.content === 'BANANA fact'), 'history stays');
+
+    // Over the model limit, the commands still work.
+    await dm(alice, 'five');
+    assert.match((await dm(alice, 'seven')).content, /Too many requests/);
+    calls = s.fake.requests.length;
+    assert.match((await dm(alice, '/memory delete 1-99')).content, /#1 #3/);
+    assert.equal(s.fake.requests.length, calls);
+    assert.equal(s.memoryFile('dm', alice.userId), null);
+    assert.ok(s.memoryFile('dm', bob.userId) && s.memoryFile('group', group.id), 'others stay');
+
+    // Any member can see and delete the group's memory, and only that one.
+    assert.match((await inGroup(bob, '@agent /memory')).content, /GROUPWORD/);
+    assert.match((await inGroup(bob, '@agent /memory delete 1')).content, /Deleted/);
+    await inGroup(bob, '@agent and now');
+    assert.ok(!prompt().includes('GROUPWORD') && !prompt().includes('BOBWORD'));
+    assert.match((await s.talk(bob, 'public', 'public', '@agent /memory')).content, /no memory/);
+
+    // Deleted content stays out after a restart too.
+    await s.restart();
+    const login = (await s.api('/api/login', { body: { username: 'bob', password: bob.password } })).data;
+    const client = ioClient(s.url, { auth: { token: login.token }, transports: ['websocket'], reconnection: false });
+    t.after(() => client.close());
+    await new Promise((resolve, reject) => { client.once('connect', resolve); client.once('connect_error', reject); });
+    s.fake.requests.length = 0;
+    await client.timeout(5000).emitWithAck('message:send', { senderId: bob.userId, targetType: 'group', targetId: group.id, content: '@agent after restart' });
+    await until(() => s.fake.requests.length, 'a model request');
+    assert.ok(prompt().includes('after restart') && !prompt().includes('GROUPWORD'));
+});
+
 test('the administrator agent: access, switch, records and untrusted requests for private content', async t => {
     const s = await start(t);
     const alice = await s.register('alice'), bob = await s.register('bob');

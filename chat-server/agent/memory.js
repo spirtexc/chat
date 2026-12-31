@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
-const ENTRY = /<!-- entry (\d+) ([A-Za-z0-9_-]+) -->\n/g;
+const ENTRY = /<!-- entry (\d+) ([A-Za-z0-9_-]+) (\d+) ([A-Za-z0-9_-]+) ([A-Za-z0-9_-]+) -->\n/g;
+const HEADER_PARTS = 6, MAX_HIDDEN = 500;
 
 function createMemory(directory, { maxBytes = 8 * 1024, cutoff = () => 0 } = {}) {
     const folders = { dm: path.join(directory, 'dm'), group: path.join(directory, 'group') };
@@ -19,10 +20,26 @@ function createMemory(directory, { maxBytes = 8 * 1024, cutoff = () => 0 } = {})
         let text;
         try { if (!fs.lstatSync(file).isFile()) return []; text = fs.readFileSync(file, 'utf8'); } catch { return []; }
         const parts = text.split(ENTRY), result = [];
-        for (let index = 1; index + 2 < parts.length; index += 3) result.push({ at: Number(parts[index]), userId: parts[index + 1], body: parts[index + 2] });
+        for (let index = 1; index + HEADER_PARTS - 1 < parts.length; index += HEADER_PARTS) {
+            const [at, userId, number, message, reply, body] = parts.slice(index, index + HEADER_PARTS);
+            result.push({ at: Number(at), userId, number: Number(number), message, reply, body });
+        }
         return result;
     }
-    const render = entry => `<!-- entry ${entry.at} ${entry.userId} -->\n${entry.body}`;
+    const render = entry => `<!-- entry ${entry.at} ${entry.userId} ${entry.number} ${entry.message} ${entry.reply} -->\n${entry.body}`;
+    // Beside each memory: the next entry number (never reused), and messages the
+    // user removed, which stay out of later context.
+    const stateFile = (kind, id) => location(kind, id).replace(/\.md$/, '.json');
+    function stateOf(kind, id) {
+        const empty = { next: 1, version: 0, hidden: [] };
+        try { return { ...empty, ...JSON.parse(fs.readFileSync(stateFile(kind, id), 'utf8')) }; }
+        catch { return empty; }
+    }
+    function saveState(kind, id, value) {
+        const file = stateFile(kind, id);
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify(value), { mode: 0o600 });
+        fs.renameSync(`${file}.tmp`, file);
+    }
     function write(file, list) {
         const oldest = cutoff();
         const kept = list.filter(entry => entry.at >= oldest);
@@ -44,18 +61,37 @@ function createMemory(directory, { maxBytes = 8 * 1024, cutoff = () => 0 } = {})
             fs.rmSync(location(kind, id), { force: true });
             return true;
         },
+        state: stateOf,
         // `at` is the older of the two messages, so neither outlives retention.
-        append(kind, id, { at, userId, speaker, question, answer }) {
-            const file = location(kind, id);
-            write(file, [...entries(file), { at, userId, body: `**${safe(speaker)}:** ${safe(question)}\n**agent:** ${safe(answer)}\n\n` }]);
+        append(kind, id, { at, userId, speaker, question, answer, message, reply }) {
+            const file = location(kind, id), current = stateOf(kind, id);
+            write(file, [...entries(file), { at, userId, number: current.next, message, reply,
+                body: `**${safe(speaker)}:** ${safe(question)}\n**agent:** ${safe(answer)}\n\n` }]);
+            saveState(kind, id, { ...current, next: current.next + 1 });
         },
         read(kind, id) {
+            return this.entries(kind, id).map(entry => entry.body).join('').trim();
+        },
+        entries(kind, id) {
             const oldest = cutoff();
-            return entries(location(kind, id)).filter(entry => entry.at >= oldest).map(entry => entry.body).join('').trim();
+            return entries(location(kind, id)).filter(entry => entry.at >= oldest);
+        },
+        // Removes the entries numbered `from` to `to`; returns their numbers.
+        remove(kind, id, from, to) {
+            const file = location(kind, id), list = entries(file);
+            const gone = list.filter(entry => entry.number >= from && entry.number <= to);
+            if (!gone.length) return [];
+            const current = stateOf(kind, id);
+            // Hidden first: if the second write fails, less is remembered, not more.
+            saveState(kind, id, { ...current, version: current.version + 1,
+                hidden: [...current.hidden, ...gone.flatMap(entry => [entry.message, entry.reply])].slice(-MAX_HIDDEN) });
+            write(file, list.filter(entry => !gone.includes(entry)));
+            return gone.map(entry => entry.number);
         },
         removeUser(userId) {
             if (!ID.test(userId)) return;
             fs.rmSync(location('dm', userId), { force: true });
+            fs.rmSync(stateFile('dm', userId), { force: true });
             for (const item of all().filter(item => item.kind === 'group')) {
                 const list = entries(item.file);
                 if (list.some(entry => entry.userId === userId)) write(item.file, list.filter(entry => entry.userId !== userId));
@@ -63,6 +99,11 @@ function createMemory(directory, { maxBytes = 8 * 1024, cutoff = () => 0 } = {})
         },
         // Applies retention, and drops files whose account or group is gone.
         sweep({ users, groups }) {
+            for (const [kind, folder] of Object.entries(folders)) {
+                for (const name of fs.readdirSync(folder)) {
+                    if (name.endsWith('.json') && !(kind === 'dm' ? users : groups).has(name.slice(0, -5))) fs.rmSync(path.join(folder, name), { force: true });
+                }
+            }
             for (const item of all()) {
                 const present = item.kind === 'dm' ? users : groups;
                 if (!present.has(item.id)) fs.rmSync(item.file, { force: true });

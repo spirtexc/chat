@@ -138,6 +138,12 @@ the admin page says why, and chat is unchanged. Source: `chat-server/agent/`.
   record of private reads is kept on disk.
 - The chat page embeds nothing from the assistant's messages; its links open only
   on a click. Admin > Agent lists memory sizes and can clear them.
+- Users manage their memory by messaging the bot, without a model call or limit:
+  `/memory` lists numbered entries (10 per page, `/memory 2`), `/memory delete 3`
+  or `2-4` (also `删除`) removes them. Numbers are never reused. In a group, any
+  member does the same with `@agent /memory` (our default). A removed exchange
+  also leaves the bot's recent-message context; chat history is not deleted.
+  Public has no memory.
 - Memory: one file per private-chat user and per group, none for public, 8 KB,
   removed with the account or group and past message retention; not backed up.
 - The name `agent` is reserved. The account cannot sign in, never expires and

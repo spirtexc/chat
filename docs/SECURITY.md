@@ -159,8 +159,10 @@ Limits that remain:
   agent page shows plain text only. A question with the private chat switch on has
   no web tools, and its answer is not given to later questions. A person who
   copies a bot's link into their own message gets the normal embedding.
-- Poisoned bot memory persists until cleared: Admin > Agent lists each memory's
-  size and can clear it; reading it needs the switch.
+- Poisoned bot memory persists until removed: the user (any member, for a group)
+  uses `/memory delete`; Admin > Agent can clear a memory without reading it.
+  Deleting an entry hides that message and its reply from the bot; a later reply
+  or another member's message that repeated the content is not hidden.
 - A username typed in the wrong field (for example a password with only letters
   and digits) can appear in the failed-sign-in log as the username.
 - Memory and the event log are plain files in the data area.

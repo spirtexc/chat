@@ -48,6 +48,7 @@ Add an idea in your own words. You do not need to know how to code or which file
   - The bot reads only addresses found by its search or written in the message that called it. At most 50 sites wait at once, 10 per requester; the oldest gives way. A question refused for a site is not replayed: ask again after approving.
   - The account `agent` never expires and is not listed with accounts. If a real account already has the name, the bot stays off and the admin page says so.
   - Leak paths closed after a design review: nothing in the bot's messages is embedded automatically; a question with the private chat switch on has no web tools and its answer is not passed on; the administrator can see the size of and clear each bot memory.
+  - "个人可以查询/memory or /memory 删除某一段": users list (`/memory`) and delete (`/memory delete 3`, `删除`, ranges) their own memory; removed exchanges also leave later context; no model call; no reset command (the owner said "不要reset"). Our default: in a group any member does the same with `@agent`. The admin's size-and-clear list stays as a small extra.
 - **Implemented:** the behavior and additions above, except as noted here. Not added: shell, file-writing or any tool that changes the server or data.
 - **Checked:** server tests with a fake model and fake search, frontend lint of the changed code, UI tests and production build (results in the session report).
 - **Not verified:** any real NIM, Tavily or vision call (no key); tool calling on NIM; the admin page and chat notice were not reviewed by you.

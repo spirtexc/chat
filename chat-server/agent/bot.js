@@ -16,6 +16,19 @@ const TOO_MANY = '請求太頻繁，請稍後再試。(Too many requests. Please
 const siteNotice = ({ host, status }) => status === 'denied' ? `（管理員不允許網站 ${host}。The administrator does not allow ${host}.）`
     : `（網站 ${host} 需要管理員批准。The site ${host} needs administrator approval.）`;
 
+const PAGE = 10;
+const HELP = '指令：/memory 查看記憶，/memory delete 3（或 2-4）刪除。(Commands: /memory, /memory delete 3 or 2-4.)';
+
+// The memory commands. In a group the mention is taken out first.
+function parseCommand(content, group = false) {
+    const text = (group ? String(content).replace(new RegExp(MENTION.source, 'gi'), '$1') : String(content)).trim();
+    if (!/^\/memory(\s|$)/i.test(text)) return null;
+    const rest = text.slice('/memory'.length).trim();
+    if (/^\d{0,4}$/.test(rest)) return { type: 'list', page: Number(rest) || 1 };
+    const found = /^(?:delete|删除|刪除)\s*(\d{1,9})(?:\s*-\s*(\d{1,9}))?$/i.exec(rest);
+    return found ? { type: 'delete', from: Number(found[1]), to: Number(found[2] || found[1]) } : { type: 'help' };
+}
+
 const shorten = text => [...String(text || '')].slice(0, MESSAGE_CHARS).join('');
 
 // Public and group messages reach the bot only with a mention; private ones always.
@@ -33,7 +46,7 @@ const sameConversation = (trigger, message) => trigger.targetType === 'private'
 
 function createBot({ state, gate, botId, config, run, web, sites, images, memory, userName, post, now = Date.now }) {
     const queue = [];
-    const recent = new Map(), noticed = new Map();
+    const recent = new Map(), noticed = new Map(), commanded = new Map();
     let active = 0;
     // Private replies go to the sender; others to the same conversation.
     const replyTo = trigger => trigger.targetType === 'private' ? trigger.senderId : trigger.targetId;
@@ -53,10 +66,18 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
     function gather(trigger) {
         const index = state.messages.findIndex(message => message.id === trigger.id);
         if (index < 0) return null;
+        const identity = memoryOf(trigger);
+        const kept = identity ? memory.state(...identity) : { version: 0, hidden: [] };
+        const hidden = new Set(kept.hidden);
+        if (hidden.has(trigger.id)) return null;
+        const group = trigger.targetType !== 'private';
         const history = [];
         for (let i = index; i >= 0 && history.length < CONTEXT_MESSAGES; i--) {
             const message = state.messages[i];
-            if (!message.sendFailed && sameConversation(trigger, message)) history.unshift(message);
+            if (message.sendFailed || !sameConversation(trigger, message) || hidden.has(message.id)) continue;
+            // Commands and their answers, which quote memory, are never context.
+            const command = message.command || (message.senderId !== botId && triggers(state, botId, message) && parseCommand(message.content, group));
+            if (!command) history.unshift(message);
         }
         const files = new Set();
         const lines = history.map(message => {
@@ -70,8 +91,7 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
             const speaker = message.senderId === botId ? 'agent (you)' : userName(message.senderId);
             return JSON.stringify({ from: speaker, text: shorten(message.content) + attachment });
         });
-        const identity = memoryOf(trigger);
-        return { lines, files, notes: identity ? memory.read(...identity) : '' };
+        return { lines, files, notes: identity ? memory.read(...identity) : '', version: kept.version };
     }
 
     async function answer(trigger) {
@@ -104,13 +124,42 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
         if (!reply.ok) return say(trigger, [UNAVAILABLE, notices].filter(Boolean).join('\n'));
         const text = [[...reply.text].slice(0, REPLY_CHARS).join(''), notices].filter(Boolean).join('\n');
         const identity = memoryOf(trigger);
+        // Entries were deleted while this was written: it may repeat them, so it
+        // stays out of later context and memory.
+        const stale = !!identity && memory.state(...identity).version !== context.version;
         await post(trigger.targetType, replyTo(trigger), text, saved => {
-            if (!identity) return;
+            if (!identity || stale) return;
             try {
                 memory.append(...identity, { at: Math.min(trigger.timestamp, saved.timestamp), userId: trigger.senderId,
-                    speaker: userName(trigger.senderId), question, answer: shorten(text) });
+                    speaker: userName(trigger.senderId), question, answer: shorten(text), message: trigger.id, reply: saved.id });
             } catch { console.error('[AGENT] Memory could not be saved'); }
-        });
+        }, { command: stale });
+    }
+
+    // Handled by the server alone: no model, no model limit. The memory is that
+    // of the conversation the command came from, never one that is named.
+    function runCommand(command, trigger) {
+        const identity = memoryOf(trigger);
+        const preview = (text, length) => [...text.replace(/\s+/g, ' ').trim()].slice(0, length).join('');
+        try {
+            if (!identity) return '公屏沒有記憶。(The public chat has no memory.)';
+            if (command.type === 'help') return HELP;
+            if (command.type === 'delete') {
+                const removed = memory.remove(...identity, command.from, command.to);
+                return removed.length ? `已刪除 ${removed.map(number => `#${number}`).join(' ')}。(Deleted.)` : '沒有這個編號。(No entry with that number.)';
+            }
+            const all = memory.entries(...identity).reverse();
+            if (!all.length) return '目前沒有記憶。(Nothing is remembered.)';
+            const pages = Math.ceil(all.length / PAGE), page = Math.min(command.page, pages);
+            const lines = all.slice((page - 1) * PAGE, page * PAGE).map(entry => {
+                const [question, answer = ''] = entry.body.split('\n**agent:** ');
+                return `#${entry.number} ${preview(question.replace(/^\*\*[^\n]*?:\*\* /, ''), 60)} → ${preview(answer, 40)}`;
+            });
+            return [`記憶 (Memory) ${page}/${pages}`, ...lines, HELP].join('\n');
+        } catch {
+            console.error('[AGENT] Memory command failed');
+            return '記憶指令失敗，請稍後再試。(The memory command failed.)';
+        }
     }
 
     function pump() {
@@ -126,6 +175,17 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
         onMessage(message) {
             if (!triggers(state, botId, message)) return;
             const trigger = { ...message };
+            const command = parseCommand(trigger.content, trigger.targetType !== 'private');
+            if (command) {
+                // Applied at once, so anything after it already sees the change.
+                const text = runCommand(command, trigger);
+                const times = (commanded.get(trigger.senderId) || []).filter(time => time > now() - 60_000);
+                if (times.length >= 20) return;
+                commanded.set(trigger.senderId, [...times, now()]);
+                setImmediate(() => post(trigger.targetType, replyTo(trigger), text, undefined, { command: true })
+                    .catch(() => console.error('[AGENT] Reply failed')));
+                return;
+            }
             if (userLimited(trigger.senderId) || queue.length >= 20) {
                 // One notice a minute, so a flood gets no flood back.
                 if ((noticed.get(trigger.senderId) || 0) > now() - 60_000) return;
@@ -138,4 +198,4 @@ function createBot({ state, gate, botId, config, run, web, sites, images, memory
         },
     };
 }
-module.exports = { NAME, MENTION, createBot, triggers, shorten, UNAVAILABLE, TOO_MANY };
+module.exports = { NAME, MENTION, createBot, triggers, shorten, parseCommand, UNAVAILABLE, TOO_MANY };

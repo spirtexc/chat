@@ -1849,7 +1849,7 @@ function publishMessage(message, { toSelf = false, pendingOnly = false } = {}) {
 }
 
 // The assistant's replies: the same durable write as a user's message.
-async function postBotMessage(targetType, targetId, content, saved) {
+async function postBotMessage(targetType, targetId, content, saved, { command = false } = {}) {
     await gate.run(() => {
         const botId = agents.bot?.userId;
         if (!botId) return;
@@ -1857,7 +1857,7 @@ async function postBotMessage(targetType, targetId, content, saved) {
         if (targetType === 'group' && !DB.groups.some(group => group.id === targetId && group.members.includes(botId))) return;
         const message = { senderId: botId, targetId, targetType, content, fileId: null, id: generateId('msg'), timestamp: Date.now(),
             // Set only here: clients never embed anything from these.
-            bot: true };
+            bot: true, ...(command ? { command: true } : {}) };
         DB.messages.push(message);
         publishMessage(message);
         if (saved) gate.defer(() => saved(message));
