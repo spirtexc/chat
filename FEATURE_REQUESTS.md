@@ -19,13 +19,14 @@ Add an idea in your own words. You do not need to know how to code or which file
   - The agent also takes part in chat: users can message it privately and `@` it in the public channel; an `@` sends it that message; it cannot `@` itself. Groups: "开group也可" (to be clarified).
   - Model: Nemotron; version not chosen.
 - **Design constraint proposed by the agent:** the user-facing bot is a separate session with none of the administrator tools (no logs, no user lookup, no other people's chats), so a user cannot talk it into revealing them.
-- **Model notes (checked on openrouter.ai, 2026-12-31):** recommended `nvidia/nemotron-3-super-120b-a12b` paid ($0.075 input / $0.40 output per million tokens). The free endpoint logs use to improve NVIDIA products and asks not to send personal or confidential data; free models are limited to 50 requests a day under 10 purchased credits, 1000 above. Tool support of the paid model and a no-retention provider option are not yet verified.
+- **Model access (2026-12-31):** "我用的是nim 40rpm": the NVIDIA API (NIM, build.nvidia.com) at 40 requests per minute, not OpenRouter. Proposed model: `nvidia/nemotron-3-super-120b-a12b`; tool calling on this endpoint is not yet verified. The 40 requests are shared by the bot and the administrator agent, so the bot needs a per-user limit that leaves room for the administrator.
+- **Privacy risk, to be stated to the owner:** the free endpoint is a trial service, reported as not for production use or personal data, and NVIDIA's model page says input and output are recorded to improve its products. Private chats read with the switch on, and messages sent to the bot, would be recorded. The trial terms themselves were not read.
 - **Open questions (recommended answer in brackets):**
-  1. Which model tier? Private chats and user data would be sent to it. [paid, restricted to providers that do not store or train on prompts, if available]
-  2. In public or a group, does the bot see only the `@` message or also recent messages? [also the last 20]
-  3. "开group也可": may the bot be added to groups and answer `@` there, or also create groups itself? [added and `@` only]
-  4. Bot name used for `@`? [`agent`, reserved so no user can register it]
-  5. Log reminders: shown in the admin chat tab, for server errors, repeated failed logins, backup failures and low disk? [yes; needs added logging for user and IP]
+  1. In public or a group, does the bot see only the `@` message or also recent messages? [also the last 20]
+  1. In public or a group, does the bot see only the `@` message or also recent messages? [also the last 20]
+  2. "开group也可": may the bot be added to groups and answer `@` there, or also create groups itself? [added and `@` only]
+  3. Bot name used for `@`? [`agent`, reserved so no user can register it]
+  4. Log reminders: shown in the admin chat tab, for server errors, repeated failed logins, backup failures and low disk? [yes; needs added logging for user and IP]
 - **Progress / blocker:** Waiting for answers; nothing is implemented. No Workboard card: card tools were not available in this session.
 - **Commit / release:** No implementation commit; not released.
 
