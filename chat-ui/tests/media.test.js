@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyLink, embedsFor, pasteSeparator, soleEmbed, splitLinks, uploadedMedia, MAX_EMBEDS_PER_MESSAGE } from '../src/utils/media.js';
+import { classifyLink, embedsFor, messageEmbeds, pasteSeparator, soleEmbed, splitLinks, uploadedMedia, MAX_EMBEDS_PER_MESSAGE } from '../src/utils/media.js';
 
 const embed = 'https://www.youtube-nocookie.com/embed/0MNUJMzLZIM';
 
@@ -81,4 +81,18 @@ test('uploaded media uses an extension allowlist, never SVG or HTML', () => {
   assert.equal(uploadedMedia('p.JPG').kind, 'image');
   assert.equal(uploadedMedia('s.m4a').kind, 'audio');
   for (const name of ['a.svg', 'a.html', 'a.pdf', 'mp4', 'a.constructor', '已過期', undefined]) assert.equal(uploadedMedia(name), null, String(name));
+});
+
+test('nothing in an assistant message loads by itself', () => {
+  const content = 'https://attacker.example/p.png?d=secret https://youtu.be/0MNUJMzLZIM https://attacker.example/a.mp3';
+  assert.equal(messageEmbeds({ content }).embeds.length, 3);
+  const bot = messageEmbeds({ content, bot: true });
+  assert.deepEqual([bot.embeds, bot.sole], [[], null]);
+  assert.equal(messageEmbeds({ content: 'https://attacker.example/p.png', bot: true }).sole, null);
+});
+
+test('the admin agent page renders model output as text only', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/components/AdminAgent.jsx', import.meta.url), 'utf8');
+  assert.ok(!/dangerouslySetInnerHTML|<a[\s>]|<img|<iframe|<video|<audio/.test(source));
 });

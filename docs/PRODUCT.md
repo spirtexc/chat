@@ -111,3 +111,52 @@ Admin Storage & maintenance now has populated project-relative backup location, 
 ## Optional personal SFTP (implemented locally, not activated)
 
 An account has no SFTP until the user's request is approved (or the administrator approves it unasked) with a size, default 5 decimal GB; it then uses its website credentials for its isolated space. The profile panel shows the decision and the total, used and remaining space. Admin → Users & SFTP lists pending requests first (with a count in the navigation), can approve, decline, resize and turn access off (files are kept), and lists creation/shared activity/effective expiry, per-user capacity, measured logical usage and Never expires. Website and successful SFTP activity share inactivity expiry. Expiry revokes sessions and deletes personal files without retention; personal bytes are excluded from website backup/restore. Faults show unavailable usage and stop SFTP access; physical deletion can remain pending during authority/filesystem failures. [Behavior, setup and activation gate](SFTP.md). No live service or public listener was enabled.
+
+## Agents (implemented; not verified against a real model or activated)
+
+Both need `NVIDIA_API_KEY` and Node 22.19 or newer; without them they are off,
+the admin page says why, and chat is unchanged. Source: `chat-server/agent/`.
+
+| Behavior | Administrator agent | Chat account `agent` |
+| --- | --- | --- |
+| Where | Admin > Agent | Private chat; `@agent` in public or in a group it was added to |
+| Sees | Server event log, nginx and port logs, accounts, contacts without content, reminders | The last 20 messages of that conversation (each cut to 500 characters) and its own memory of it |
+| Private messages | Only for a question with the switch on; each read is recorded | Only its own chat with that user |
+| Web | Search and page reading on approved sites; none for a question with the private chat switch on | Search and pages from results or the triggering message, on approved sites |
+| Images | Of private chats, with the switch on, recorded | Only from the same conversation |
+| Changes to server or data | None | Posts its replies |
+
+- Web sites: default is no. A request to an unlisted host is refused and the
+  host waits in Admin > Agent with who asked and the address, with a count in the
+  navigation. Approving lets later requests through (ask again); denying keeps
+  refusing. Exact host names, so `www.` and the search service `api.tavily.com`
+  are separate entries. Redirects are checked hop by hop.
+- Reminders are server rules, shown even without a key: recent server errors,
+  5 failed sign-ins in 10 minutes for one name or address, a failed backup, under
+  10% free disk.
+- The administrator conversation is kept in memory and ends at restart; the
+  record of private reads is kept on disk.
+- The chat page embeds nothing from the assistant's messages; its links open only
+  on a click. Admin > Agent lists memory sizes and can clear them.
+- Users manage their memory by messaging the bot, without a model call or limit:
+  `/memory` lists numbered entries (10 per page, `/memory 2`), `/memory delete 3`
+  or `2-4` (also `删除`) removes them. Numbers are never reused. In a group, any
+  member does the same with `@agent /memory` (our default). A removed exchange
+  also leaves the bot's recent-message context; chat history is not deleted.
+  Public has no memory.
+- Memory: one file per private-chat user and per group (none for public), and
+  `agent/memory_admin_spi.md` for the administrator agent, which the bot never
+  reads. 8 KB each, removed with the account or group and past message retention;
+  not backed up.
+- A full memory is compacted: older entries become one model-written summary, a
+  numbered entry that `/memory` lists and can delete; recent ones stay word for
+  word. Summaries run one at a time after replies, only while little of the limit
+  is used. Without a model or on failure the oldest entries are dropped instead.
+  A summary expires with its oldest source.
+- The administrator agent remembers questions asked with the private chat switch
+  off (never anything from a switched-on question). `/memory` and `/memory delete`
+  work in its chat, also without a model.
+- The name `agent` is reserved. The account cannot sign in, never expires and
+  needs no message request.
+- Limits: 40 model requests a minute, 10 kept for the administrator, 5 per user.
+  A failing model affects only the reply.

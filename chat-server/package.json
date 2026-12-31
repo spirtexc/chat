@@ -11,6 +11,8 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@earendil-works/pi-agent-core": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
     "adm-zip": "0.6.1",
     "better-sqlite3": "12.4.1",
     "cors": "^2.8.6",

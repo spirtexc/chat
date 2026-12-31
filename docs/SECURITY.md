@@ -126,3 +126,51 @@ SFTP is closed per account until the administrator [approves it](SFTP.md#access-
 The gateway applies SSH-window backpressure to pipelined requests (queue marks of 64 requests/1 MiB per connection) rather than disconnecting; admission and ordering are unchanged. Sign-in has a 10-second deadline, connections and sign-in attempts are capped per address and per account, and idle sessions close ([limits](SFTP.md#connection-and-sign-in-limits)). The SFTP control routes do not take the website writer gate. A website that reports another installation ID cannot revoke personal files, and mass revocation waits for operator confirmation ([details](SFTP.md#protection-against-wrong-website-data)). Each user can have only one file open for writing at a time; other uploads wait ([flow and limits](SFTP.md#re-review-before-activation-2026-12-29)). Still open from the security review: no global disk limit across accounts, no per-account sign-in limit across addresses, and website logout does not end SFTP connections. The pinned-ssh2 gateway validates website passwords through a dedicated loopback secret; SFTPGo external auth only redeems five-second single-use gateway tickets (direct website-password login to its internal port is denied), with no key/certificate fallback, shell/exec/SCP, FTP, WebDAV or web file client. User homes use immutable IDs plus random generations and limited permissions (no symlinks); administration exposes no credentials or home paths. External authentication does not revoke existing connections by itself: the owning supervisor explicitly closes them and kills the service on failed/expired authority lease. Personal data and persistent revocation history live outside website backup/restore trees. [Detailed source/contracts](SFTP.md).
 
 Linux `scripts/sftp-child.py` is an independently scheduled guardian enforcing a 2.5-second monotonic lease even while Node is SIGSTOPped; both guardians and their gateway/SFTPGo children install kernel PR_SET_PDEATHSIG(SIGKILL) plus launch-race parent-PID checks. **Activation remains blocked pending independent re-review:** owning-lane protocol regressions now pass for last-moment stat followed by disconnect and for a 900-ms supervisor pause. A pinned-ssh2 raw SFTP gateway performs per-request backend admission and commits successful activity before returning the result; failed requests do not refresh. Bounded admissions serialize with backend lifecycle expiry, and local cached deadlines no longer authorize purge. The original guardian finding remains covered. This is not independent sign-off of the new gateway; per-request protocol forwarding, failure behavior and resource bounds must be reviewed. The runner requires Linux, `/usr/bin/python3` and an unprivileged UID; other platforms fail startup. Live activation still needs reviewed dedicated service identity and restart management. Neither the supervisor nor the kernel can guarantee host-stall deadlines or successful deletion during storage outages. Purge failures retain revocation and retry; uncertain authority stops access but does not delete based on stale activity. Dedicated OS identity, firewall/Tailnet restrictions and service-manager setup have not been performed or verified. Existing website authorization/session findings are not resolved by this feature.
+
+## Agents (2026-12-31; not independently reviewed, not activated)
+
+Controls: admin routes need the administrator session; private-message tools are
+not registered without the switch; the bot has no server, account or log tools
+and reads only its own conversation; no tool changes server data; the model key
+stays in the server environment; failed sign-ins and errors are logged without
+passwords, tokens or message text; the agents contact only hosts the
+administrator approved, checked in the server on every request and redirect.
+
+Limits that remain:
+
+- **Prompt injection.** Messages, names, log lines, memory, images and web pages
+  are untrusted and can steer either agent's words. The system prompts say so,
+  which is not a guarantee. The bound is what each agent has tools for: check
+  its claims, and treat links in answers with care (they are shown as text).
+- **Data leaving the server.** NVIDIA's trial service records input and output;
+  its terms were not read. That includes messages to the bot with recent context
+  and images, and whatever the administrator agent reads, including account and
+  log data such as IP addresses. Search queries go to Tavily.
+- **Exfiltration through the web.** Approval is per host, not per request. Once a
+  host is approved, injected text can make an agent send conversation words to it
+  in a search query or an address without further approval. The bot only reads
+  addresses from search results or the triggering message, but its search queries
+  are free text. Do not approve hosts where others can read what is requested.
+  There is no network-level isolation: the agents run inside the chat server.
+- Anyone who can message the bot can add host names to the waiting list (bounded).
+- **Closed leak paths.** The assistant's messages are marked by the server and the
+  chat page embeds no image, audio, video or player from them; a link loads only
+  when clicked (which sends its address to that site, so read it first). The admin
+  agent page shows plain text only. A question with the private chat switch on has
+  no web tools, and its answer is not given to later questions. A person who
+  copies a bot's link into their own message gets the normal embedding.
+- Poisoned bot memory persists until removed: the user (any member, for a group)
+  uses `/memory delete`; Admin > Agent can clear a memory without reading it.
+  Deleting an entry hides that message and its reply from the bot; a later reply
+  or another member's message that repeated the content is not hidden.
+- A username typed in the wrong field (for example a password with only letters
+  and digits) can appear in the failed-sign-in log as the username.
+- Memory and the event log are plain files in the data area. Full memories are
+  sent to NVIDIA to be summarised; a summary is model output built from untrusted
+  text and can carry an injected instruction forward until deleted or expired.
+- The administrator memory keeps account and log facts from earlier answers. A
+  later question with web access can see them and, on approved sites, send them in
+  a query. Nothing from a private-switch question is written to it.
+- Address checks (`agent/web.js`) and the site list are tested. `npm audit` reports older vulnerabilities in existing
+  server dependencies (body-parser, engine.io, ws, socket.io-adapter, semver);
+  they are not from the agent packages and are not fixed here.

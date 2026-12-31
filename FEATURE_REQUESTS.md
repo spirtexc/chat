@@ -4,6 +4,60 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Agent features
+
+- **Status:** Needs your verification
+- **Request (2026-12-31):** "我要搞agent相关的" (I want to work on agent-related things), on branch `agent`.
+- **Related:** [Admin: converse with OpenClaw agents](#admin-converse-with-openclaw-agents) is replaced by this request (2026-12-31).
+- **Your answers (2026-12-31):** "给 admin 然后 agent 用 pi hardenss 的 agent 他是来帮我管理 log 和 我可以调查用户": for the administrator only, built on the Pi agent harness (read as the [pi-mono](https://github.com/earendil-works/pi) coding agent, not the Raspberry Pi; to be confirmed), to help manage logs and to investigate users.
+- **Current data (source inspection):** the server has nginx access logs and per-port connection logs (30 days); the application's own log lines name no user, so they cannot link an event or IP address to an account.
+- **Decided (2026-12-31):** "默认不看用户讯息 除非我强调要看chat内容": by default the agent does not read user messages; it may only when the administrator explicitly asks to see chat content.
+- **Decided, second round (2026-12-31):**
+  - A switch controls chat content. On: the agent may read private chats. Off: it sees only whom a user has been in contact with.
+  - Logs: the agent reminds the administrator what needs handling.
+  - The agent chat in the admin page replaces the current OpenClaw agent tab (and the OpenClaw chat request).
+  - The agent also takes part in chat: users can message it privately and `@` it in the public channel; an `@` sends it that message; it cannot `@` itself. Groups: "开group也可" (to be clarified).
+  - Model: Nemotron; version not chosen.
+- **Design constraint proposed by the agent:** the user-facing bot is a separate session with none of the administrator tools (no logs, no user lookup, no other people's chats), so a user cannot talk it into revealing them.
+- **Model access (2026-12-31):** "我用的是nim 40rpm": the NVIDIA API (NIM, build.nvidia.com) at 40 requests per minute, not OpenRouter. Proposed model: `nvidia/nemotron-3-super-120b-a12b`; tool calling on this endpoint is not yet verified. The 40 requests are shared by the bot and the administrator agent, so the bot needs a per-user limit that leaves room for the administrator.
+- **Privacy risk, to be stated to the owner:** the free endpoint is a trial service, reported as not for production use or personal data, and NVIDIA's model page says input and output are recorded to improve its products. Private chats read with the switch on, and messages sent to the bot, would be recorded. The trial terms themselves were not read.
+- **Final answer (2026-12-31):** "用 NIM，按建议": accepts NIM with its recording of private content, and every recommended default.
+- **Behavior summary:**
+  - *Administrator agent:* a chat in the admin page replaces the OpenClaw agent page. Built on the Pi agent harness with NVIDIA NIM `nvidia/nemotron-3-super-120b-a12b`. It only reads: logs, account details and activity, and whom a user has been in contact with. A switch, off by default and valid for one question, lets it read private chat messages (not file contents); every such read is recorded.
+  - *Reminders:* the agent page shows what needs handling (server errors, repeated failed logins, failed backups, low disk), with a count in the navigation. These checks need no model call.
+  - *Chat bot `agent`:* users message it privately (no message request or pending limit), `@agent` it in the public channel, or add it to a group and `@agent` there. It sees that message and up to 20 earlier ones of the same conversation, has no tools, and never answers itself. The name cannot be registered or taken by renaming.
+  - *Notice:* the chat page tells users that messages to the bot, and private chats the administrator's agent reads, are sent to NVIDIA and recorded.
+  - *Limits:* 40 model requests a minute in total, with a share kept for the administrator and a per-user limit for the bot. Without an API key both are off and say so; chat works as before.
+- **Acceptance criteria:**
+  - Agent routes need administrator authentication; ordinary users get no administrator data.
+  - With the switch off no tool can return message content, whatever the prompt says.
+  - The bot cannot reach logs, user lookup or other conversations.
+  - Failed logins are logged with username and IP; passwords, tokens and message text never appear in logs.
+  - The API key comes from server configuration only and reaches neither the browser, the logs nor Git.
+  - Tests cover these with a fake model; the existing tests, component lint and the frontend build pass.
+- **Added during implementation (2026-12-31), replacing "has no tools" and "20 earlier" above:**
+  - "公屏的就看20条讯息 太长的 讯息会自动简短看500字": the bot sees the last 20 messages of the conversation; a longer message is cut to its first 500 characters.
+  - "如果他是私聊他每个人都会有独立的 memory… 如果是群聊也是 会有群的memory": each private-chat user and each group has its own memory file, used only there; public has none.
+  - "admin 可以用全部功能tools / user 只能 用查找网络资料 和 聊天需要的功能…看图还是可以的": the bot may search the web, read pages and view images of its own conversation, and nothing about the server, accounts or other chats. The administrator agent has those plus its read-only tools.
+  - "我批准的网站才能用…第一次会去google 然后我就 approve 之后就能直接进了…admin 可以有批准和不准的 list 每次 request 都会经过这个检查 如果不在列表就添加 默认 不行" (replaces earlier designs with a separate process, a container and per-request approval): every outgoing web request of either agent, each redirect and the search service included, is checked against the administrator's site list. An unlisted host is refused without sending anything and appears as waiting; the agent says it needs approval; once approved, later requests go through. Exact host names; approved, denied and waiting lists with approve, deny, move and remove; a count in the navigation; kept across restarts; changes audited. Viewing chat images is not web access.
+- **Design defaults chosen in implementation (change any of them):**
+  - The last 20 messages include the triggering one.
+  - Memory: written by the server without extra model calls, shortened exchanges addressed to the bot only, 8 KB each, oldest dropped, deleted with the account or group and past message retention, not in backups.
+  - Search provider: Tavily (needs your free key). Images use `nvidia/nemotron-3.5-super-vl-120b-a12b` for image questions only.
+  - With the private chat switch on, that question has no web tools at all.
+  - The bot reads only addresses found by its search or written in the message that called it. At most 50 sites wait at once, 10 per requester; the oldest gives way. A question refused for a site is not replayed: ask again after approving.
+  - The account `agent` never expires and is not listed with accounts. If a real account already has the name, the bot stays off and the admin page says so.
+  - Leak paths closed after a design review: nothing in the bot's messages is embedded automatically; a question with the private chat switch on has no web tools and its answer is not passed on; the administrator can see the size of and clear each bot memory.
+  - "个人可以查询/memory or /memory 删除某一段": users list (`/memory`) and delete (`/memory delete 3`, `删除`, ranges) their own memory; removed exchanges also leave later context; no model call; no reset command (the owner said "不要reset"). Our default: in a group any member does the same with `@agent`. The admin's size-and-clear list stays as a small extra.
+  - "memory_admin_spi": the administrator agent keeps `memory_admin_spi.md` in the data area, with the same `/memory` view and delete, without a model call; only it uses the file; nothing from a private-switch question is written.
+  - "满了compact 就行": a full memory file has its older entries summarised by the model (no tools, lowest priority), recent ones kept; the summary is numbered and deletable, and expires with its oldest source; without a model, on failure or at the limit the oldest are dropped.
+- **Implemented:** the behavior and additions above, except as noted here. Not added: shell, file-writing or any tool that changes the server or data.
+- **Checked:** server tests with a fake model and fake search, frontend lint of the changed code, UI tests and production build (results in the session report).
+- **Not verified:** any real NIM, Tavily or vision call (no key); tool calling on NIM; the admin page and chat notice were not reviewed by you.
+- **To verify:** follow [deploy/vm: Agents](deploy/vm/README.md#agents). Then in Admin > Agent check the reminders, ask "who has <user> contacted?", ask for their messages with the switch off (it must not have them) and on (a record appears). In chat, message `agent` privately, `@agent` in public and in a group you added it to, send it a picture and ask it to search for something: the first try is refused and the site appears in Admin > Agent; approve it (the search service `api.tavily.com` first) and ask again, and deny one.
+- **Workboard:** no card; card tools were not available.
+- **Commit / release:** `8b817fc`, `41797db`, `289c144` on branch `agent`; pushed 2026-12-31 as [pull request #5](https://github.com/spirtexc/chat/pull/5) into `chat-admin`, not merged, deployed or released.
+
 ### Admin page name
 
 Status: **Needs your verification**
@@ -313,7 +367,7 @@ To verify: sign in with an approved account and upload a file; in Storage & main
 
 ### Admin: converse with OpenClaw agents
 
-- **Status:** Questions
+- **Status:** Idea (superseded 2026-12-31 by [Agent features](#agent-features); its open question no longer applies)
 - **Idea:** Provide an independent admin-page feature for conversing with OpenClaw agents; do not mix its sessions or messages with website users' chats.
 - **Questions:**
   - Should administrators be able to continue existing OpenClaw conversations as well as start new ones, or only start new conversations?

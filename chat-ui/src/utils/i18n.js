@@ -9,6 +9,9 @@ const ORDER = Object.keys(LANGUAGES);
 // [English, Traditional Chinese, Simplified Chinese]
 export const TEXT = {
   loading: ['Loading...', '載入中…', '加载中…'],
+  agentNotice: ['Messages to @agent (with recent messages and images of that chat) and private chats read by the administrator’s assistant are sent to NVIDIA and recorded. Web searches go to a search provider, on sites the administrator approved. @agent keeps notes of what you say to it.',
+    '傳給 @agent 的訊息（連同該聊天的近期訊息和圖片），以及管理員助理讀取的私訊，會傳送到 NVIDIA 並被記錄。只能連到管理員批准的網站；網路搜尋會傳給搜尋服務商。@agent 會記下您對它說的話。',
+    '发给 @agent 的消息（连同该聊天的近期消息和图片），以及管理员助理读取的私聊，会发送到 NVIDIA 并被记录。只能连到管理员批准的网站；联网搜索会发给搜索服务商。@agent 会记下您对它说的话。'],
   retry: ['Retry', '重試', '重试'],
   sessionUnverified: ['Unable to verify your session. Check your connection and retry.', '無法驗證登入狀態，請檢查網路後重試。', '无法验证登录状态，请检查网络后重试。'],
   logout: ['Logout', '登出', '退出登录'],
