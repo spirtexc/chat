@@ -4,8 +4,11 @@ import './index.css'
 import App from './App.jsx'
 import Admin from './components/Admin.jsx'
 
+const isAdmin = window.location.pathname === '/admin'
+if (isAdmin) document.title = 'spichat admin'
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    {window.location.pathname === '/admin' ? <Admin /> : <App />}
+    {isAdmin ? <Admin /> : <App />}
   </StrictMode>,
 )

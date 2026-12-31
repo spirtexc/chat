@@ -218,7 +218,7 @@ export default function Admin() {
   return (
     <main className={`admin-root ${session ? '' : 'admin-signed-out'}`}>
       {!session ? <section className="admin-login admin-panel">
-        <span className="admin-eyebrow">ADMINISTRATION</span>
+        <span className="admin-eyebrow">SPICHAT ADMIN</span>
         <h1>Welcome back</h1>
         <p className="admin-muted">Sign in to the separate administrator console. Use locally or through the Tailnet.</p>
         {error && <p className="admin-alert" role="alert">{error}</p>}
@@ -230,7 +230,7 @@ export default function Admin() {
         </form>
       </section> : <div className="admin-shell">
         <aside className="admin-sidebar">
-          <a className="admin-brand" href="#admin-content">CHAT<span>Administration</span></a>
+          <a className="admin-brand" href="#admin-content">SPICHAT<span>Admin</span></a>
           <nav aria-label="Administration pages">
             {pages.map(([id, label]) => <button key={id} className={page === id ? 'admin-nav-active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}{id === 'users' && sftpPending > 0 && <> <span className="admin-badge" aria-label={`${sftpPending} SFTP requests waiting`}>{sftpPending}</span></>}</button>)}
           </nav>
