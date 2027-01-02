@@ -39,10 +39,11 @@ function validateDatabases(root,context={}) {
     try {
         const state = { uploads: {}, sessions: {}, adminSessions: {} }; check.load(state);
         for (const schema of ['main','chat']) if (check.db.pragma(`${schema}.foreign_key_check`).length) throw new Error('Database foreign key check failed');
+        const digests = new Map(); // Records may share bytes; hash each file once.
         for (const file of Object.values(state.files)) {
             const location = file.expired ? (file.archivePath || file.archiveSource || file.path) : file.path;
             if (!file.missing && (!location || !fs.existsSync(location))) throw new Error('Snapshot misses referenced attachment bytes');
-            if (!file.missing && (fs.statSync(location).size !== file.size || digest(location) !== file.hash.toLowerCase())) throw new Error('Attachment checksum mismatch');
+            if (!file.missing && (fs.statSync(location).size !== file.size || (digests.get(location) || digests.set(location,digest(location)).get(location)) !== file.hash.toLowerCase())) throw new Error('Attachment checksum mismatch');
         }
         return state;
     } finally { check.close(); }
@@ -125,7 +126,8 @@ function restoreDirectory(source,target) {
             // Personal SFTP bytes/ledger are deliberately outside this snapshot. Never
             // remount an old generation after website rollback, including a deletion
             // the supervisor could not observe while it was stopped.
-            for (const user of Object.values(state.users)) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
+            // Accounts without a space get none; approval itself is restored as saved.
+            for (const user of Object.values(state.users)) if (user.sftpSpaceId) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
             // No authorized file row may resolve outside the new root. Missing/expired records remain explicit.
             for (const file of Object.values(state.files)) if (!file.expired && !file.missing && !fs.existsSync(file.path)) throw new Error('Snapshot misses a referenced live attachment');
             const policy = check.settings(); const cutoff = calendarCutoff(Date.now(),policy.messageRetentionMonths);

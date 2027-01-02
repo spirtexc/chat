@@ -31,6 +31,30 @@ function finish(user, token, success, now = Date.now()) {
     if (success) user.lastActivityAt = Math.max(user.lastActivityAt || 0, now);
     return true;
 }
+// Last SFTP activity per account, in its own database: committing one row does not
+// touch the chat database or its writer transaction. The chat database picks the
+// value up from memory with its next full commit.
+function openActivity(dataDir, enabled) {
+    const file = path.join(path.resolve(dataDir), 'sftp-activity.sqlite');
+    if (!enabled && !fs.existsSync(file)) return null;
+    assertNoSymlinks(file);
+    const db = new (require('better-sqlite3'))(file);
+    db.pragma('journal_mode = WAL'); db.pragma('synchronous = FULL');
+    db.exec('CREATE TABLE IF NOT EXISTS activity (userId TEXT PRIMARY KEY, at INTEGER NOT NULL)');
+    fs.chmodSync(file, 0o600);
+    const upsert = db.prepare('INSERT INTO activity VALUES(?,?) ON CONFLICT(userId) DO UPDATE SET at=max(at,excluded.at)');
+    const read = db.prepare('SELECT at FROM activity WHERE userId=?');
+    return {
+        record(user) { upsert.run(user.userId, user.lastActivityAt); },
+        apply(users) {
+            for (const user of Object.values(users)) {
+                const at = read.get(user.userId)?.at;
+                if (at > (user.lastActivityAt || 0)) user.lastActivityAt = at;
+            }
+        },
+        close() { db.close(); },
+    };
+}
 // Loopback upstream is not a bypass: SFTPGo accepts one-use gateway tickets only.
 const tickets = new Map();
 function ticket(user, now = Date.now()) {
@@ -44,8 +68,13 @@ function redeem(user, value, now = Date.now()) {
     return !!entry && entry.until>now && entry.userId===user.userId && entry.space===space(user);
 }
 function space(user) { if (!/^user_[0-9]+_[a-f0-9]{16}$/.test(user.userId || '') || (user.sftpSpaceId && !/^[a-f0-9]{32}$/.test(user.sftpSpaceId))) throw new Error('Invalid SFTP account identity'); if (!user.sftpSpaceId) user.sftpSpaceId = crypto.randomBytes(16).toString('hex'); return `${user.userId}_${user.sftpSpaceId}`; }
+// SFTP is opened per account by the administrator. No field means 'none'.
+const STATES = ['requested', 'approved', 'declined'];
+const accessState = user => STATES.includes(user.sftpAccess) ? user.sftpAccess : 'none';
+const approved = user => user.sftpAccess === 'approved';
+const validQuota = value => Number.isSafeInteger(value) && value >= 1 && value <= MAX_QUOTA;
 function validatePolicy(body) {
-    if (!body || typeof body.neverExpires !== 'boolean' || !Number.isSafeInteger(body.quotaBytes) || body.quotaBytes < 1 || body.quotaBytes > MAX_QUOTA) throw new Error('Provide neverExpires and an integer quotaBytes between 1 and 1000000000000000');
+    if (!body || typeof body.neverExpires !== 'boolean' || !validQuota(body.quotaBytes)) throw new Error('Provide neverExpires and an integer quotaBytes between 1 and 1000000000000000');
     return { neverExpires: body.neverExpires, sftpQuotaBytes: body.quotaBytes };
 }
 function readConfig(env = process.env, dataDir) {
@@ -64,10 +93,12 @@ function authorized(req, secret) {
     const actual = Buffer.from(req.get('authorization') || ''); const expected = Buffer.from(`Bearer ${secret}`);
     return actual.length === expected.length && crypto.timingSafeEqual(actual, expected) && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 }
+// The account's name inside SFTPGo, unchanged by a website rename.
+const loginName = user => user.sftpName || user.username;
 function descriptor(user, root, inactivity) {
-    return {status:1, username:user.username, home_dir:path.join(root,'homes',space(user)), public_keys:[], virtual_folders:[],
+    return {status:1, username:loginName(user), home_dir:path.join(root,'homes',space(user)), public_keys:[], virtual_folders:[],
         quota_size:user.sftpQuotaBytes ?? DEFAULT_QUOTA, quota_files:0, max_sessions:4, expiration_date:deadline(user,inactivity) || 0,
         permissions:{'/':['list','download','upload','overwrite','delete','rename','create_dirs']},
         filters:{denied_login_methods:['publickey','keyboard-interactive','publickey+password','publickey+keyboard-interactive'], denied_protocols:['FTP','DAV','HTTP'], user_type:''}, filesystem:{provider:0}};
 }
-module.exports = {begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, validatePolicy, readConfig, authorized, descriptor};
+module.exports = {openActivity, loginName, begin, finish, ticket, redeem, DEFAULT_QUOTA, MAX_QUOTA, deadline, expired, space, accessState, approved, validQuota, validatePolicy, readConfig, authorized, descriptor};

@@ -187,8 +187,6 @@ test('DM requests expose one first message, cap queued messages, and accept or r
         const socketBob = await socketFor(baseUrl, bob.token); sockets.push(socketBob);
         const socketCarol = await socketFor(baseUrl, carol.token); sockets.push(socketCarol);
 
-        assert.deepEqual(await send(socketAlice, alice, alice.userId, 'private', 'self'),
-            { ok: false, error: 'Cannot message yourself' }, 'self-DM is rejected');
         const firstDelivered = new Promise(resolve => socketBob.once('message:new', resolve));
         assert.equal((await send(socketAlice, alice, bob.userId, 'private', 'first request')).ok, true);
         assert.equal((await firstDelivered).content, 'first request');

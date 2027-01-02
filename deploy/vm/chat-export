@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Write a tar.gz backup of the chat to stdout, for the backup machine.
+
+Once Admin > Storage & maintenance has made a backup, send the newest one with
+its retention count, so the second copy follows the same rule. Until then, send
+a copy of the live data, holding read locks so the database pair matches.
+Run as the account that owns the data.
+"""
+import glob, io, json, os, shutil, sqlite3, sys, tarfile, tempfile
+
+DATA = os.environ.get('CHAT_EXPORT_DATA', '/var/lib/chat/data')
+BACKUPS = os.environ.get('CHAT_EXPORT_BACKUPS', '/var/lib/chat/backups')
+ADMIN = '/etc/chat/admin-auth.json'
+
+
+def identity():
+    return sqlite3.connect(f'file:{DATA}/identity.sqlite?mode=ro', uri=True, timeout=10, isolation_level=None)
+
+
+def add_admin(tar):
+    if os.path.isfile(ADMIN):
+        tar.add(ADMIN, 'admin-auth.json')
+
+
+snapshots = sorted(glob.glob(f'{BACKUPS}/*.zip.bak'), key=os.path.getmtime)
+if snapshots:
+    db = identity()
+    keep = json.loads(db.execute('SELECT json FROM settings WHERE id=1').fetchone()[0]).get('backupRetentionCount')
+    db.close()
+    with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz') as tar:
+        data = f'{keep or 0}\n'.encode()
+        info = tarfile.TarInfo('retention')
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+        tar.add(snapshots[-1], f'snapshot/{os.path.basename(snapshots[-1])}')
+        add_admin(tar)
+    sys.exit(0)
+
+with tempfile.TemporaryDirectory() as work:
+    db = identity()
+    db.execute('ATTACH DATABASE ? AS chat', (f'file:{DATA}/chat.sqlite?mode=ro',))
+    db.execute('BEGIN')
+    for schema in ('main', 'chat'):
+        db.execute(f'SELECT count(*) FROM {schema}.sqlite_master').fetchone()
+    for name in ('identity.sqlite', 'chat.sqlite'):
+        shutil.copyfile(f'{DATA}/{name}', f'{work}/{name}')
+    db.execute('COMMIT')
+    db.close()
+
+    with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz') as tar:
+        for name in ('identity.sqlite', 'chat.sqlite'):
+            tar.add(f'{work}/{name}', f'data/{name}')
+        for name in ('uploads', 'archive'):
+            if os.path.isdir(f'{DATA}/{name}'):
+                tar.add(f'{DATA}/{name}', f'data/{name}')
+        add_admin(tar)

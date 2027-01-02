@@ -235,3 +235,24 @@ test('restore post-rename ancestor fsync failure reports failure and leaves sour
     // Rename can be visible despite failed durable publication; never claim success.
     assert(fs.existsSync(target));
 });
+
+test('records sharing stored bytes or an archive copy survive backup and restore, stored once',t=>{
+    const {root,storage,state}=fixture(t);seed(state,storage);configure(storage);
+    state.files.file_2={...state.files.file_1,id:'file_2',originalName:'second name',createdBy:'user_bob'};
+    // Two expired records whose upload bytes are gone, sharing one archive copy.
+    const archived=path.join(storage.root,'archive/files/file_3');fs.mkdirSync(path.dirname(archived),{recursive:true});fs.writeFileSync(archived,'old bytes');
+    const old={hash:crypto.createHash('sha256').update('old bytes').digest('hex'),size:9,path:path.join(storage.root,'uploads','file_3'),archivePath:archived,expired:true,createdAt:1,expiresAt:2,createdBy:'user_alice'};
+    state.files.file_3={...old,id:'file_3'};state.files.file_4={...old,id:'file_4'};
+    const result=backup(storage,state);const source=path.join(storage.root,'backups/chosen',result.name);
+    const names=verify(source).entries.map(entry=>entry.path);
+    assert.deepEqual(names.filter(name=>name.startsWith('uploads/')),['uploads/file_1']);
+    const target=path.join(root,'shared-restore');restore(source,target);
+    const reopened=new Storage(target);try {
+        const recovered={};reopened.load(recovered);
+        assert.equal(recovered.files.file_1.path,recovered.files.file_2.path);
+        assert.equal(fs.readFileSync(recovered.files.file_2.path,'utf8'),'retained bytes');
+        assert.equal(recovered.files.file_3.archivePath,recovered.files.file_4.archivePath);
+        assert.equal(fs.readFileSync(recovered.files.file_4.archivePath,'utf8'),'old bytes');
+    } finally{reopened.close();}
+    fs.writeFileSync(state.files.file_1.path,'damaged bytes!');assert.throws(()=>backup(storage,state),/checksum/);
+});

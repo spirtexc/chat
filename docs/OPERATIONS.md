@@ -20,7 +20,7 @@ The backend validates `HOST` (only `127.0.0.1` or `::1`) and `PORT` (integer 1â€
 
 For a fresh durable root, administrator provisioning reads ignored `chat-server/admin-auth.json` with mode `0600`; do not add it to Git or copy it into docs. `ADMIN_AUTH_PATH` selects an external hash file instead of the default path. `ADMIN_USERNAME` and `ADMIN_PASSWORD` process environment variables override the provisioning file and must be supplied together. Existing durable identity administrator records remain authoritative; environment changes do not rotate them. Admin sessions are in memory and expire after 12 hours. If neither credential source is present, admin sign-in is disabled.
 
-Completed uploads are copied to archive staging after seven days. Closed UTC calendar weeks are compressed into weekly tarballs; after a calendar month closes, its weekly bundles are merged into a monthly tarball. Manifests and sidecars include source times and SHA-256 checksums. Archive files are under data-root `archive/`; only admin APIs expose bundle listing/download. Archive jobs verify bundles before consuming weekly inputs and retain sources if compression fails. Account snapshots remain available for admin restoration. These lifecycle bundles are not full database snapshots. Full snapshots are configured separately in Admin Storage & maintenance.
+Completed uploads are copied to archive staging after seven days, once per distinct content, and the copy in `uploads/` is deleted when no live file [shares it](ARCHITECTURE.md#shared-file-content). The first start after upgrading also removes originals of already expired files whose archive copy verifies; back up the data root first if you want those originals. Closed UTC calendar weeks are compressed into weekly tarballs; after a calendar month closes, its weekly bundles are merged into a monthly tarball. Manifests and sidecars include source times and SHA-256 checksums. Archive files are under data-root `archive/`; only admin APIs expose bundle listing/download. Archive jobs verify bundles before consuming weekly inputs and retain sources if compression fails. Account snapshots remain available for admin restoration. These lifecycle bundles are not full database snapshots. Full snapshots are configured separately in Admin Storage & maintenance.
 
 To stop either service, stop its terminal process. For the new durable source a restart clears sessions and interrupted-upload state, not committed records.
 
@@ -102,6 +102,32 @@ Both new ZIP archives and legacy directory snapshots are accepted. ZIP backups a
 
 See [storage consistency, file reconciliation, and controlled live cutover](STORAGE_DESIGN.md). **Do not execute the preview restart command above for this storage change**: the old process has no supported in-memory exporter and stopping it loses unexported state.
 
+## Upgrading to profiles
+
+Rebuild the UI and restart the backend. If SFTP is running, restart the supervisor too: the gateway changed, and with the old one a renamed or password-changed account cannot use SFTP.
+
+Rolling back to the previous server keeps the data readable: usernames and passwords stay changed, and nicknames, avatars and the other new fields are ignored but preserved. One exception for SFTP: a renamed account would get a new SFTPGo account under its new name with the same files, so its used-quota figure starts again until SFTPGo rescans.
+
+## ClamAV
+
+Installed on the Pi on 2026-12-29 (Debian packages `clamav`, `clamav-daemon`, `clamav-freshclam` 1.4.6). The chat server does **not** scan uploads yet.
+
+- `clamav-freshclam` keeps the signature database current. `clamav-daemon` is enabled at boot but was stopped by hand on 2026-12-29: it holds about 1 GB, and the Pi (8 GB, no swap) stopped responding while it ran next to the test suite.
+- Limits are set in `/etc/clamav/clamd.conf` (original: `clamd.conf.orig`). The drop-in `/etc/systemd/system/clamav-daemon.service.d/oom.conf` makes it the preferred process to kill when memory runs out.
+
+```sh
+sudo systemctl start clamav-daemon
+sudo systemctl stop clamav-daemon.socket clamav-daemon
+```
+
 ## Per-user SFTP
 
+Upgrading to SFTP on request: rebuild the UI and restart the website and the supervisor together. Every account starts without access; approve accounts in Admin â†’ Users & SFTP. Before rolling back, stop the supervisor: an older server opens SFTP to every account ([details](SFTP.md#access-on-request)).
+
+Upgrading a setup from before the hardening: restart the website and the supervisor together (the supervisor refuses a website that reports no installation ID). This adds `CHAT_DATA_DIR/sftp-activity.sqlite`, an `installationId` row in `identity.sqlite`, `SFTP_ROOT/installation.json` and a `held` mark in `spaces.json`; the database schema version is unchanged. Before rolling back, stop the supervisor and resolve any held homes: the previous supervisor ignores the mark and deletes them. The previous website ignores `sftp-activity.sqlite`, so SFTP activity from about the last minute before the rollback is lost.
+
 **Do not activate before independent re-review of the activity gateway/expiry repair and owner verification.** The optional service is not installed/activated by website startup. Follow [SFTP operator setup and activation gate](SFTP.md) before enabling its environment, and review [actual verification/limits](SFTP_VERIFICATION.md). Never start its SFTPGo binary outside the owning supervisor. Do not change live process managers, ports, identity, root or secrets without inspecting current state and separately coordinating activation. Stop/contain supervisor, both Python guardians, gateway and SFTPGo before personal-space recovery; preserve the external tombstone ledger so a website restore cannot revive old personal data.
+
+## Public server
+
+Setup files and backup procedure for an internet-facing host: [deploy/vm](../deploy/vm/README.md).

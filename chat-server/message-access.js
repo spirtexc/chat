@@ -24,13 +24,15 @@ function canSeeMessage(state, userId, message) {
     if (message.targetType !== 'private') return false;
     const own = message.senderId === userId;
     if (!own && (message.targetId !== userId || message.sendFailed)) return false;
+    // Saved messages: one party, so no DM request applies.
+    if (own && message.targetId === userId) return true;
     const relation = relationFor(state, message.senderId, message.targetId);
     return !relation || relation.status === 'accepted' || message.id === relation.requestMessageId ||
         (own && relation.status === 'pending') || (own && relation.status === 'rejected' && !!message.sendFailed);
 }
 
 function canAccessFile(state, userId, fileId) {
-    const file = state.files[fileId];
+    const file = Object.hasOwn(state.files, fileId) ? state.files[fileId] : null;
     if (!file) return false;
     return file.createdBy === userId ||
         state.messages.some(message => message.fileId === fileId && canSeeMessage(state, userId, message));

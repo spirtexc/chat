@@ -58,6 +58,12 @@ export const authService = {
         }
     },
 
+    updateSession: changes => {
+        const session = { ...authService.getSession(), ...changes };
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+        return session;
+    },
+
     clearSession: () => localStorage.removeItem(SESSION_KEY),
 
     logout: async () => {
@@ -68,16 +74,5 @@ export const authService = {
         } catch {
             // The client is logged out locally even if the server is unreachable.
         }
-    },
-
-    getUsernames: async (userIds) => {
-        // userIds is array
-        const query = userIds.join(',');
-        const res = await authService.authorizedFetch(`${API_URL}/users/names?ids=${encodeURIComponent(query)}`, { headers: authService.getAuthHeaders() });
-        if (!res.ok) {
-            const errData = await res.json();
-            throw new Error(errData.error || `Failed to get usernames (${res.status})`);
-        }
-        return await res.json();
     }
 };

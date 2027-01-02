@@ -17,11 +17,14 @@
 - Public messages target `targetType=public`, `targetId=public`.
 - A group has a generated ID, name, and member user IDs; the creator starts as a member. Group access should be limited to members.
 - A private conversation is between two user IDs; routing must not depend on ambiguous username matches.
-- First-contact DM delivers one message, with up to five later messages held from the recipient until acceptance. Rejection hides queued messages and later sends fail with a generic reason. Self-messages are rejected.
+- First-contact DM delivers one message, with up to five later messages held from the recipient until acceptance. Rejection hides queued messages and later sends fail with a generic reason.
+- A private chat with yourself is **Saved messages / 收藏**, for notes and files. Start it with **+** under Private and your own username; it appears in the list after the first message. It has no message request or pending limit, is visible only to you, and files in it still expire after seven days ([contract](API.md#saved-messages)).
+- A refused send shows its reason under the bubble; a refused file also shows its name. Reasons written by the server are not translated, except the message-request one. Refused bubbles are kept only until the page is reloaded.
 
 ### Files
 
 - Users can attach uploaded files to chat messages. Files expire seven days after upload completion, are visibly marked `已過期`, and downloads return HTTP 410. Expired file bytes are included in protected weekly/monthly archive bundles.
+- Sending a file the server already holds (same content, still live, from any account) skips the transfer once the browser proves it has the whole file. Every send is a separate file with its own name, sender and seven days; identical content is stored once. Someone who has a file can therefore tell that it is already on the server. Files are not virus scanned.
 
 ### Inline media and links
 
@@ -53,7 +56,7 @@ The message list opens at the latest message and follows new content only while 
 | Groups | Authenticated user can create a group; any group member can add another existing user by exact username or `#userId`. Group history/send is membership-checked and messages are routed to group rooms. | Basic behavior implemented; group roles/admin-only invitation controls are not implemented. Account invitation codes and the separate DM-request lifecycle are implemented; any-member group invitation remains the agreed policy. |
 | Private chat and lookup | Authenticated exact username/`#userId` lookup returns active users. Private first-contact messages create a pending request; accept reveals queued messages, reject blocks future delivery with generic failure text. | Implemented with five queued-message maximum; relationship state persists in chat SQLite. |
 | Messaging and realtime | Authenticated socket sender is checked against payload; target type, group membership, content length, session, and message rate are checked. Messages are durably committed before acknowledgement; UI also polls every two seconds. | Partial: the two findings from the route/event authorization review are fixed in source (see [review](AUTHORIZATION_REVIEW.md)); broader adversarial concurrency/data review and live durable cutover remain open. |
-| File sharing | Authenticated chunk upload enforces 25 MiB max, exact chunk lengths, ownership, quotas and stale cleanup; completion verifies size/hash. Completed files expire after seven days, are marked expired in message metadata, and are compressed into admin-only archive bundles. | Retention/archive lifecycle implemented; upload client supplies bearer headers on init/chunk/complete. Committed file metadata survives restart; backend-confirmed missing status persists and disables download links. Attachment access follows message visibility, so queued/rejected DM attachments are not available to the recipient. |
+| File sharing | Authenticated chunk upload enforces 25 MiB max, exact chunk lengths, ownership, quotas and stale cleanup; completion verifies size/hash. Stored content is skipped after a [proof of possession](API.md#instant-upload) and kept once. Completed files expire after seven days, are marked expired in message metadata, and are compressed into admin-only archive bundles. | Retention/archive lifecycle implemented; upload client supplies bearer headers on init/chunk/complete. Committed file metadata survives restart; backend-confirmed missing status persists and disables download links. Attachment access follows message visibility, so queued/rejected DM attachments are not available to the recipient. |
 | Realtime account events | `user:login` notifies existing same-account tabs after successful login; `user:expired` notifies that account before inactivity/manual deactivation disconnects its sockets. Client refreshes lists or clears the expired session. `message:new` and `chat:update` remain present. | Implemented as private, live-only notifications, not global online presence or replay. Token expiry/logout remain separate. See [event contracts](API.md#connection-and-events). |
 | Persistence | Identity/chat data use separate project-contained SQLite files with consistent verified backups; sessions/interrupted uploads remain in memory. | Local implementation verified in disposable roots, not activated on the existing preview. Admin backup setup and controlled cutover remain separate; archive bundles are not full snapshots. |
 | Deployment | Server defaults to loopback and serves the built UI; a launcher and `crontab` autostart are provided ([Operations](OPERATIONS.md#production-start-and-autostart)). Vite is for development. Tailnet-only access through Tailscale Serve. | Cutover on the host is a manual step. Do not expose publicly; HTTPS/WSS ingress alone does not close application blockers. |
@@ -70,9 +73,26 @@ The message list opens at the latest message and follows new content only while 
 
 Refresh this snapshot whenever behavior changes. Preserve the distinction between **intended**, **implemented**, and **verified** behavior; list actual check results separately in the relevant guide or changelog.
 
+## Profile panel
+
+Clicking your name and picture at the top left of the chat page opens **Edit profile** ([component](../chat-ui/src/components/ProfilePanel.jsx)):
+
+| Item | Behavior |
+| --- | --- |
+| Avatar | Any accepted image is made to fit the 512 KiB server limit in the browser. PNG/JPEG/WebP photos are centre-cropped to at most 256×256. A GIF within the limit is sent unchanged; a larger animated GIF is centre-cropped, scaled to 160px or less and, if needed, thinned to fewer frames (at most 60, same total duration). Where the browser cannot decode animation (no `ImageDecoder`), only the first frame is saved and the user is told. Sources: [`avatarImage.js`](../chat-ui/src/utils/avatarImage.js), [`gif.js`](../chat-ui/src/utils/gif.js). Replaces the letter circle in messages, private chats, requests and the header. |
+| Display nickname | 1–32 characters, optional, not unique. Wherever it appears, the `@username` is shown with it. |
+| Interface language | English, 繁體中文 or 简体中文 for the chat and sign-in pages; kept per browser. The administrator console and server error messages are not translated. |
+| Change username | Needs the current password. Sign in (website and SFTP) with the new name; history, DMs, groups, files and SFTP files stay. |
+| Change password | Needs the current password; signs out every other session. |
+| SFTP file access | Request it; shows waiting, declined (can ask again) or approved with total, used and remaining space. See [SFTP](SFTP.md#access-on-request). |
+| Invite | Opens the invitation card. |
+| Delete account | Warns, and needs the username typed exactly. |
+
+Logout stays in the top bar. An account's avatar is deleted with the account and does not return if an administrator restores it; the nickname does. A deleted account's username can still be registered again by someone new, as before; renaming to it is refused while the old account can be restored.
+
 ## Invitation card
 
-The chat page's **Invite** button creates a code and opens a card ([component](../chat-ui/src/components/InviteCard.jsx)) listing the user's outstanding codes, each with its status, expiry time and a Copy button. The new code is also copied automatically when the browser allows it; if copying fails the code is selected for manual copying. When both slots are taken the card shows that message and the existing codes. While the card is open and the page visible, status refreshes every 5 seconds: the server lists only outstanding codes, so one that disappears before expiry is shown as used. Used and expired codes are not listed again after the card is closed. Escape or Close dismisses it.
+**Invite** in the profile panel creates a code and opens a card ([component](../chat-ui/src/components/InviteCard.jsx)) listing the user's outstanding codes, each with its status, expiry time and a Copy button. The new code is also copied automatically when the browser allows it; if copying fails the code is selected for manual copying. When both slots are taken the card just lists the existing codes; the no-slots message appears only if there is no code to show. While the card is open and the page visible, status refreshes every 5 seconds: the server lists only outstanding codes, so one that disappears before expiry is shown as used. Used and expired codes are not listed again after the card is closed. Escape or Close dismisses it.
 
 In the administrator inventory, **Show** opens the same card for any listed code, with the status reported by the server (including revoked).
 
@@ -90,4 +110,4 @@ Admin Storage & maintenance now has populated project-relative backup location, 
 
 ## Optional personal SFTP (implemented locally, not activated)
 
-Every chat account can use its website credentials for its isolated SFTP space, default 5 decimal GB. Admin → Users & SFTP lists creation/shared activity/effective expiry, per-user capacity, measured logical usage and Never expires. Website and successful SFTP activity share inactivity expiry. Expiry revokes sessions and deletes personal files without retention; personal bytes are excluded from website backup/restore. Faults show unavailable usage and stop SFTP access; physical deletion can remain pending during authority/filesystem failures. [Behavior, setup and activation gate](SFTP.md). No live service or public listener was enabled.
+An account has no SFTP until the user's request is approved (or the administrator approves it unasked) with a size, default 5 decimal GB; it then uses its website credentials for its isolated space. The profile panel shows the decision and the total, used and remaining space. Admin → Users & SFTP lists pending requests first (with a count in the navigation), can approve, decline, resize and turn access off (files are kept), and lists creation/shared activity/effective expiry, per-user capacity, measured logical usage and Never expires. Website and successful SFTP activity share inactivity expiry. Expiry revokes sessions and deletes personal files without retention; personal bytes are excluded from website backup/restore. Faults show unavailable usage and stop SFTP access; physical deletion can remain pending during authority/filesystem failures. [Behavior, setup and activation gate](SFTP.md). No live service or public listener was enabled.

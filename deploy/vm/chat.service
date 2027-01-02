@@ -1,0 +1,23 @@
+[Unit]
+Description=Chat backend (serves the built UI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=chat
+Group=chat
+EnvironmentFile=/etc/chat/server.env
+WorkingDirectory=/opt/chat/chat-server
+ExecStart=/opt/node/bin/node server.js
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/chat
+
+[Install]
+WantedBy=multi-user.target

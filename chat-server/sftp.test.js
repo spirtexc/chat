@@ -70,7 +70,7 @@ test('listener/config restricts protocols, hooks and network',()=>{
 });
 async function port(){return new Promise(resolve=>{const server=net.createServer();server.listen(0,'127.0.0.1',()=>{const value=server.address().port;server.close(()=>resolve(value));});});}
 async function eventually(work,ms=6000){const until=Date.now()+ms;let error;while(Date.now()<until){try{return await work();}catch(e){error=e;await sleep(80);}}throw error;}
-test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore and fail-closed outage',{skip:!process.env.SFTPGO_TEST_BINARY,timeout:90000},async t=>{
+test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore and fail-closed outage',{skip:!process.env.SFTPGO_TEST_BINARY,timeout:150000},async t=>{
     const {Client}=require(process.env.SFTP_TEST_SSH2 || 'ssh2');
     const base=fs.mkdtempSync(path.join(os.tmpdir(),'chat-sftp-protocol-')),data=path.join(base,'web'),root=path.join(base,'personal');
     const webPort=await port(),sftpPort=await port(),control=await port(),origin=`http://127.0.0.1:${webPort}`;
@@ -86,7 +86,7 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
         server=run('server.js',__dirname);await eventually(()=>call('/healthz'));
         const admin=(await call('/api/admin/login',{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD})).data.token;
         const users={};
-        for(const username of ['alice','bob']){const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;users[username]=(await call('/api/login',{username,password:'sftp-pass-123',inviteCode:invite})).data;assert(users[username].userId);assert.equal((await call(`/api/admin/users/${users[username].userId}/policy`,{quotaBytes:username==='alice'?64:5_000_000_000,neverExpires:true},admin)).status,200);}
+        for(const username of ['alice','bob']){const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;users[username]=(await call('/api/login',{username,password:'sftp-pass-123',inviteCode:invite})).data;assert(users[username].userId);assert.equal((await call(`/api/admin/users/${users[username].userId}/sftp`,{access:'approved'},admin)).status,200);assert.equal((await call(`/api/admin/users/${users[username].userId}/policy`,{quotaBytes:username==='alice'?64:5_000_000_000,neverExpires:true},admin)).status,200);}
         assert.equal((await call('/api/admin/users',null,users.alice.token)).status,401);
         assert.equal((await call(`/api/admin/users/${users.alice.userId}/policy`,{quotaBytes:0,neverExpires:true},admin)).status,400);
         supervisor=run('../scripts/sftp-supervisor.js',__dirname);
@@ -122,6 +122,7 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
             const username=paused?'boundarypause':'boundarydisconnect';
             const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;
             const user=(await call('/api/login',{username,password:'sftp-pass-123',inviteCode:invite})).data;
+            assert.equal((await call(`/api/admin/users/${user.userId}/sftp`,{access:'approved'},admin)).status,200);
             const active=await eventually(()=>connect(username));
             await upload(active.ftp,'keep-private',Buffer.from('acknowledged bytes'));
             const previous=(await call('/api/admin/users',null,admin)).data.users.find(row=>row.username===username).expiresAt;
@@ -135,8 +136,8 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
             } finally {if(paused)supervisor.kill('SIGCONT');}
             const row=(await call('/api/admin/users',null,admin)).data.users.find(row=>row.username===username);
             assert(row && row.expiresAt>previous,'successful stat must durably move the shared deadline');
-            const db=new (require('better-sqlite3'))(path.join(data,'identity.sqlite'),{readonly:true});
-            try {assert.equal(JSON.parse(db.prepare("SELECT json FROM records WHERE collection='users' AND id=?").get(username).json).lastActivityAt,row.lastActivityAt);} finally {db.close();}
+            const db=new (require('better-sqlite3'))(path.join(data,'sftp-activity.sqlite'),{readonly:true});
+            try {assert.equal(db.prepare('SELECT at FROM activity WHERE userId=?').get(user.userId).at,row.lastActivityAt);} finally {db.close();}
             const homes=fs.readdirSync(path.join(root,'homes')).filter(name=>name.startsWith(user.userId+'_'));
             assert.equal(homes.length,1);assert.equal(fs.readFileSync(path.join(root,'homes',homes[0],'keep-private'),'utf8'),'acknowledged bytes');
             assert(!(await call('/api/admin/accounts',null,admin)).data.archived.some(row=>row.userId===user.userId));
@@ -150,16 +151,45 @@ test('real SFTPGo protocol: own-home, quota, shared activity, expiry, restore an
             process.kill(childPid,'SIGSTOP');
             await eventually(async()=>{const row=(await call('/api/admin/users',null,admin)).data;assert.equal(row.sftp.available,false);assert(row.sftp.error);},5000);
             await assert.rejects(op(bobPinned.ftp,'stat','bob-private'));
-            await stop(supervisor);supervisor=run('../scripts/sftp-supervisor.js',__dirname);
-            await eventually(async()=>assert((await call('/api/admin/users',null,admin)).data.sftp.available));
+            await eventually(async()=>assert((await call('/api/admin/users',null,admin)).data.sftp.available),15000);
         }
         const bobAfterControl=await eventually(()=>connect('bob'));
         assert.equal((await op(bobAfterControl.ftp,'stat','bob-private')).size,10);
+        await t.test('turning access off refuses sign-in and keeps the files; approval shows them again',async()=>{
+            const access=async value=>assert.equal((await call(`/api/admin/users/${users.bob.userId}/sftp`,{access:value},admin)).status,200);
+            const bobHomes=()=>fs.readdirSync(path.join(root,'homes')).filter(name=>name.startsWith(users.bob.userId+'_'));
+            const invite=(await call('/api/admin/invites',{count:1},admin)).data.invites[0].code;
+            const carol=(await call('/api/login',{username:'carol',password:'sftp-pass-123',inviteCode:invite})).data;
+            // Keep the unapproved account from expiring during the checks below.
+            assert.equal((await call(`/api/admin/users/${carol.userId}/policy`,{quotaBytes:5_000_000_000,neverExpires:true},admin)).status,200);
+            await sleep(1200);
+            await assert.rejects(connect('carol'));
+            assert.equal(fs.readdirSync(path.join(root,'homes')).some(name=>name.startsWith(carol.userId+'_')),false,'no home before approval');
+            const [home]=bobHomes();
+            // Real usage as SFTPGo tracks it, as the profile panel receives it.
+            const own=async user=>(await call('/api/profile/sftp',null,user.token)).data;
+            await eventually(async()=>{const info=await own(users.bob);assert.equal(info.usedBytes,10);assert.equal(info.remainingBytes,info.quotaBytes-10);});
+            assert.equal((await call(`/api/admin/users/${carol.userId}/sftp`,{access:'approved'},admin)).status,200);
+            await eventually(async()=>assert.equal((await own(carol)).usedBytes,0));
+            const closed=new Promise(resolve=>bobAfterControl.client.once('close',resolve));
+            await access('off');
+            // SFTPGo disconnects the idle session when the supervisor disables the account.
+            await Promise.race([closed,sleep(5000).then(()=>assert.fail('the open connection stayed'))]);
+            await assert.rejects(connect('bob'));
+            await sleep(2000);
+            assert.deepEqual(bobHomes(),[home]);
+            assert.equal(fs.readFileSync(path.join(root,'homes',home,'bob-private'),'utf8'),'bob-secret');
+            await access('approved');
+            const back=await eventually(()=>connect('bob'));
+            assert.equal((await op(back.ftp,'readFile','bob-private')).toString(),'bob-secret');
+            assert.deepEqual(bobHomes(),[home]);
+        });
+        const bobAgain=await eventually(()=>connect('bob'));
         // Linux parent-death SIGKILL closes even an abruptly killed supervisor's child.
         const ownedPid=Number(fs.readFileSync(`/proc/${supervisor.pid}/task/${supervisor.pid}/children`,'utf8').trim().split(' ')[0]);assert(ownedPid>0);
         supervisor.kill('SIGKILL');await new Promise(resolve=>supervisor.once('exit',resolve));
         await eventually(async()=>{if(fs.existsSync(`/proc/${ownedPid}/stat`))assert.equal(fs.readFileSync(`/proc/${ownedPid}/stat`,'utf8').split(' ')[2],'Z');});
-        await assert.rejects(op(bobAfterControl.ftp,'stat','bob-private'));
+        await assert.rejects(op(bobAgain.ftp,'stat','bob-private'));
         // Deliberate isolated recovery only after verifying the owned child is dead.
         fs.rmSync(path.join(root,'.supervisor-lock'),{recursive:true});supervisor=run('../scripts/sftp-supervisor.js',__dirname);
         await eventually(async()=>assert((await call('/api/admin/users',null,admin)).data.sftp.available));
@@ -189,4 +219,33 @@ test('website ZIP backup/restore excludes actual personal bytes and preserves ac
     for(const entry of zip.getEntries())assert(!entry.getData().includes(Buffer.from('PRIVATE-SFTP-CONTENT-NEVER-ARCHIVE')));
     const restored=path.join(root,'restored');restore(archive,restored);
     const reopened=new Storage(restored),copy={sessions:{},adminSessions:{},uploads:{}};try{reopened.load(copy);assert.equal(copy.users.alice.sftpQuotaBytes,555);assert.equal(copy.users.alice.neverExpires,true);assert.notEqual(copy.users.alice.sftpSpaceId,state.users.alice.sftpSpaceId);assert.match(copy.users.alice.sftpSpaceId,/^[a-f0-9]{32}$/);assert(!fs.existsSync(path.join(restored,'homes')));}finally{reopened.close();}
+});
+test('registry refuses another installation and holds mass revocation until confirmed',()=>{
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'sftp-hold-'));
+    try{
+        const registry=new Registry(root);
+        const users=[1,2,3,4].map(n=>({space:id(n),userId:`user_${n}`,username:`u${n}`,expiresAt:null}));
+        registry.verify('site-a',users);registry.observe(users);
+        for(const user of users)fs.mkdirSync(registry.home(user.space));
+        assert.throws(()=>registry.verify('site-b',[]),/different installation/);
+        assert.throws(()=>new Registry(root).verify(undefined,users),/did not identify/);
+        fs.rmSync(registry.identity);
+        assert.throws(()=>new Registry(root).verify('site-b',[]),/shares no account/);
+        // One account going away is ordinary deletion.
+        registry.observe(users.slice(1));assert.deepEqual(registry.due(Date.now(),false),[id(1)]);registry.purge(id(1));
+        // All the rest at once is held: access revoked, bytes kept, nothing reported.
+        registry.observe([]);
+        assert.deepEqual(registry.held(),[id(2),id(3),id(4)]);
+        assert.deepEqual(registry.due(Date.now(),false),[id(1)]);assert.deepEqual(registry.revoked(),[id(1)]);
+        registry.observe([]);assert.throws(()=>registry.purge(id(2)));
+        // The right data restores a held space; a confirmed deletion stays deleted.
+        registry.observe([users[0],users[1]]);
+        assert(!registry.entries[id(2)].revoked);assert(registry.entries[id(1)].revoked);
+        const code=registry.batch();
+        fs.writeFileSync(path.join(root,'confirm-purge'),'wrong');registry.confirm();assert.equal(registry.held().length,2);
+        fs.writeFileSync(path.join(root,'confirm-purge'),`${code}\n`);
+        const reopened=new Registry(root);reopened.confirm();
+        assert.deepEqual(reopened.held(),[]);assert.deepEqual(reopened.due(Date.now(),false),[id(1),id(3),id(4)]);
+        assert(!fs.existsSync(path.join(root,'confirm-purge')));
+    }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

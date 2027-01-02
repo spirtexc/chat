@@ -1,0 +1,13 @@
+/var/log/incoming/*.log {
+    su syslog adm
+    daily
+    rotate 30
+    maxsize 100M
+    compress
+    missingok
+    notifempty
+    create 0640 syslog adm
+    postrotate
+        /usr/lib/rsyslog/rsyslog-rotate
+    endscript
+}

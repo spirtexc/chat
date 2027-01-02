@@ -3,15 +3,19 @@ import MessageBubble from './MessageBubble';
 import ChatInput from './ChatInput';
 import { uploadService } from '../services/uploadService';
 import { useStickyScroll } from '../utils/useStickyScroll';
+import { Avatar, NameTag } from './Avatar';
+import { useT } from '../utils/i18n';
+import { isSavedChat } from '../utils/chat';
 
-export default function ChatWindow({ activeChat, messages, currentUser, usernamesMap, onSendMessage, onAddMember, onViewMembers }) {
+export default function ChatWindow({ activeChat, messages, currentUser, profiles, onSendMessage, onAddMember, onViewMembers }) {
+  const t = useT();
   const [uploadProgress, setUploadProgress] = useState(null); // { fileName, percent }
   const { areaRef, contentRef, onScroll, pinToBottom } = useStickyScroll(activeChat ? `${activeChat.type}:${activeChat.id}` : '');
 
   if (!activeChat) {
     return (
       <div className="chat-window empty">
-        <p>Select a chat to start messaging</p>
+        <p>{t('selectChat')}</p>
       </div>
     );
   }
@@ -26,7 +30,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
     setUploadProgress({ fileName: file.name, percent: 0 });
 
     try {
-      const { fileId, alreadyExists } = await uploadService.uploadFile(
+      const { fileId } = await uploadService.uploadFile(
         file,
         currentUser.userId,
         (percent) => setUploadProgress({ fileName: file.name, percent })
@@ -41,11 +45,11 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
       // Let's send a system-like message or just the filename as text if user didn't type anything.
       // Actually ChatInput treats them separate. 
       // Let's just send the fileId with "Sent a file: name" as text for fallback compatibility.
-      onSendMessage("", fileId); // Send empty text, but with fileId
+      onSendMessage("", fileId, file.name); // Send empty text, but with fileId
 
     } catch (error) {
       console.error("Upload failed", error);
-      alert("Upload failed: " + error.message);
+      alert(t('uploadFailed', { error: error.message }));
       setUploadProgress(null);
     }
   };
@@ -54,15 +58,19 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
     <div className="chat-window">
       <header className="chat-header">
         <div className="chat-info">
-          <h2>{activeChat.name}</h2>
-          <span className="chat-type">{activeChat.type}</span>
+          <h2>{isSavedChat(activeChat, currentUser.userId)
+            ? <><Avatar userId={activeChat.id} profile={profiles[activeChat.id]} size={28} /> {t('savedMessages')}</>
+            : activeChat.type === 'private'
+            ? <><Avatar userId={activeChat.id} profile={profiles[activeChat.id]} size={28} /> <NameTag profile={profiles[activeChat.id]} fallback={activeChat.name} /></>
+            : activeChat.type === 'public' ? t('publicChat') : activeChat.name}</h2>
+          <span className="chat-type">{t({ group: 'typeGroup', private: 'typePrivate', public: 'typePublic' }[activeChat.type])}</span>
           {activeChat.type === 'group' && (
             <div className="header-actions">
-              <button className="header-add-btn" onClick={onViewMembers} title="View Members">
-                👥 <span>Members</span>
+              <button className="header-add-btn" onClick={onViewMembers} title={t('viewMembers')}>
+                👥 <span>{t('members')}</span>
               </button>
-              <button className="header-add-btn" onClick={onAddMember} title="Add Member">
-                ➕ <span>Add</span>
+              <button className="header-add-btn" onClick={onAddMember} title={t('addMember')}>
+                ➕ <span>{t('add')}</span>
               </button>
             </div>
           )}
@@ -76,14 +84,14 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
             key={msg.id}
             message={msg}
             isOwn={msg.senderId === currentUser.userId}
-            senderName={usernamesMap[msg.senderId]}
+            sender={profiles[msg.senderId]}
           />
         ))}
 
         {uploadProgress && (
           <div className="upload-progress-bubble">
             <div className="progress-info">
-              <span>📎 Uploading {uploadProgress.fileName}...</span>
+              <span>📎 {t('uploading', { name: uploadProgress.fileName })}</span>
               <span>{uploadProgress.percent}%</span>
             </div>
             <div className="progress-bar-bg">
@@ -106,7 +114,8 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
           flex: 1;
           display: flex;
           flex-direction: column;
-          height: 100%;
+          /* Fill what the top bar leaves; a 100% height pushed it off a phone screen. */
+          min-height: 0;
           min-width: 0;
           background: var(--bg-primary);
           position: relative;
@@ -120,6 +129,7 @@ export default function ChatWindow({ activeChat, messages, currentUser, username
 
         .chat-header {
           height: 64px;
+          flex-shrink: 0;
           border-bottom: 1px solid var(--bg-tertiary);
           display: flex;
           align-items: center;

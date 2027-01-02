@@ -18,6 +18,7 @@ const { createRateLimiter, createFailureGuard } = require('./rate-limit');
 const { relationKey, canSeeMessage, canAccessFile } = require('./message-access');
 const web = require('./web');
 const { createTickets, streamType } = require('./media-tickets');
+const profile = require('./profile');
 const configuredOrigins = config.origins;
 const allowedOrigins = new Set(configuredOrigins);
 const servesUI = web.hasUI(config.uiDir);
@@ -48,7 +49,7 @@ app.use(cors({ origin: checkOrigin, methods: ['GET', 'POST'], allowedHeaders: ['
 function sessionBudget(req) {
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
     for (const [kind, sessions] of [['user', DB.sessions], ['admin', DB.adminSessions]]) {
-        const session = Object.hasOwn(sessions, token) ? sessions[token] : null;
+        const session = findSession(sessions, token);
         if (session && session.expiresAt > Date.now()) {
             return { key: `${kind}:${session.userId || session.username}`, limit: 900 };
         }
@@ -86,11 +87,11 @@ app.get('/api/media/:fileId', mediaLimit, async (req, res) => {
 
 function authorizeStream(value, fileId) {
     const ticket = mediaTickets.read(value, fileId);
-    const session = ticket && DB.sessions[ticket.sessionToken];
+    const session = ticket && findSession(DB.sessions, ticket.sessionToken);
     const user = session && session.userId === ticket.userId && session.expiresAt > Date.now() && findUserById(ticket.userId);
     if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) return { status: 401, error: 'Authentication required' };
     if (!userCanAccessFile(user.userId, fileId)) return { status: 403, error: 'File access denied' };
-    const file = DB.files[fileId];
+    const file = lookup(DB.files, fileId);
     if (file.expired || Date.now() >= file.expiresAt) return { status: 410, error: 'File expired' };
     if (file.missing) return { status: 410, error: 'File unavailable' };
     try {
@@ -103,8 +104,11 @@ function authorizeStream(value, fileId) {
 
 app.use('/api', createRateLimiter({ windowMs: 60_000, limit: 300, classify: sessionBudget }));
 const loginFailures = createFailureGuard({ windowMs: 15 * 60_000, limit: 30 });
-const ordinaryJSON = express.json({limit:'32kb'}), controlJSON = express.json({limit:'1mb'});
+const ordinaryJSON = express.json({limit:'32kb'}), controlJSON = express.json({limit:'2mb'});
+// Read before the storage gate so a slow upload does not hold the writer lock.
+const avatarBody = express.raw({type: () => true, limit: profile.AVATAR_MAX_BYTES});
 app.use((req,res,next) => {
+    if (req.method === 'POST' && req.path === '/api/profile/avatar') return avatarBody(req,res,next);
     if (req.path === '/internal/sftp/tick') {
         if (!sftpConfig || !sftp.authorized(req,sftpConfig.secret)) return res.status(403).json({error:'Forbidden'});
         return controlJSON(req,res,next);
@@ -128,11 +132,12 @@ const FILE_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'files');
 const STAGING_DIR = path.join(ARCHIVE_DIR, 'staging');
 const WEEKLY_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'weekly');
 const MONTHLY_ARCHIVE_DIR = path.join(ARCHIVE_DIR, 'monthly');
+const AVATAR_DIR = path.join(DATA_DIR, profile.AVATAR_DIRECTORY);
 const DOWNLOADS_IN_PROGRESS = new Set();
 const ADMIN_AUTH_PATH = config.adminAuthPath;
 
 for (const directory of [UPLOAD_DIR, TEMP_DIR, ARCHIVE_DIR, ACCOUNT_ARCHIVE_DIR, FILE_ARCHIVE_DIR,
-    STAGING_DIR, WEEKLY_ARCHIVE_DIR, MONTHLY_ARCHIVE_DIR]) {
+    STAGING_DIR, WEEKLY_ARCHIVE_DIR, MONTHLY_ARCHIVE_DIR, AVATAR_DIR]) {
     require('./storage').assertNoSymlinks(directory);
     if (!fs.existsSync(directory)) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 }
@@ -154,6 +159,15 @@ const DB = {
 };
 
 // --- Utils ---
+// A request value selects an entry only if it is a string naming an own property.
+function lookup(map, key) {
+    return typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+// A session without a numeric deadline is no session.
+function findSession(map, token) {
+    const session = lookup(map, token);
+    return Number.isFinite(session?.expiresAt) ? session : undefined;
+}
 const generateId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
 const hashPassword = (pwd) => {
     const salt = crypto.randomBytes(16);
@@ -185,6 +199,7 @@ const INVITE_TTL_MS = durationFromEnv('INVITE_TTL_MS', 3 * 24 * 60 * 60 * 1000);
 const ACCOUNT_INACTIVITY_MS = durationFromEnv('ACCOUNT_INACTIVITY_MS', 7 * 24 * 60 * 60 * 1000);
 const LIFECYCLE_INTERVAL_MS = durationFromEnv('LIFECYCLE_INTERVAL_MS', 60 * 1000);
 const FILE_RETENTION_MS = durationFromEnv('FILE_RETENTION_MS', 7 * 24 * 60 * 60 * 1000);
+const UPLOAD_PROOF_TTL_MS = durationFromEnv('UPLOAD_PROOF_TTL_MS', 2 * 60 * 1000);
 const DM_PENDING_LIMIT = 5;
 const DM_FAILURE_TEXT = '訊息未發送：用戶未接受好友請求';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -193,11 +208,21 @@ const { DurabilityGate } = require('./durability-gate');
 const sftp = require('./sftp');
 const sftpConfig = sftp.readConfig(process.env, DATA_DIR);
 const sftpAuthFailures = new Map();
-const sftpHealth = { at: 0, serviceUp: false, error: null, usage: {}, revoked: new Set(), managed: new Set() };
+const sftpHealth = { at: 0, serviceUp: false, error: null, usage: {}, revoked: new Set(), managed: new Set(), empty: new Set() };
 const storage = new Storage(DATA_DIR);
 storage.load(DB);
+// SFTP activity has its own small database, so a successful SFTP request never
+// clones or rewrites the chat database. Merged back here and after any rollback.
+const sftpActivity = sftp.openActivity(DATA_DIR, !!sftpConfig);
+sftpActivity?.apply(DB.users);
+// Lets the SFTP supervisor tell this website's data apart from another or empty directory.
+const installationId = storage.installationId();
 require('./reconciliation').quarantineOrphans(storage, DB);
+profile.sweepAvatars(AVATAR_DIR, DB.users);
 const gate = new DurabilityGate(storage, DB);
+gate.afterRollback = () => sftpActivity?.apply(DB.users);
+// Read before the storage gate so a slow upload does not hold the writer lock.
+app.post('/api/upload/chunk', receiveChunk);
 app.use('/api', gate.middleware());
 // Apply retained history cutoff before any restored/restarted history can be served.
 DB.messages = DB.messages.filter(message => message.timestamp >= calendarCutoff(Date.now(), storage.settings().messageRetentionMonths));
@@ -220,7 +245,7 @@ async function shutdown() {
     if (stopping) return; stopping = true;
     server.close();
     await gate.drain();
-    storage.close(); process.exit(0);
+    sftpActivity?.close(); storage.close(); process.exit(0);
 }
 process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);
@@ -238,7 +263,7 @@ function loadAdminCredentials() {
 
 function requireAuth(req, res, next) {
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
-    const session = DB.sessions[token];
+    const session = findSession(DB.sessions, token);
     if (!session || session.expiresAt <= Date.now()) {
         if (session) delete DB.sessions[token];
         return res.status(401).json({ error: 'Authentication required' });
@@ -300,9 +325,62 @@ function sha256File(filePath) {
     return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
+// Each send has its own file record (name, owner, expiry), but records with the
+// same content may share one stored path and one archive copy.
+const sameContent = (file, hash, size) => file.size === size && String(file.hash).toLowerCase() === hash.toLowerCase();
+function storedBytesPresent(file) {
+    try {
+        safePath(DATA_DIR, path.relative(DATA_DIR, file.path));
+        const stat = fs.lstatSync(file.path);
+        return stat.isFile() && stat.size === file.size;
+    } catch { return false; }
+}
+const archiveLocation = file => file.archivePath || file.archiveSource;
+// The record's archive copy, only if its content is intact.
+function intactArchive(file, checked) {
+    const location = archiveLocation(file);
+    if (!location) return false;
+    if (!checked.has(location)) {
+        let digest = null;
+        try { digest = sha256File(location); } catch {}
+        checked.set(location, digest);
+    }
+    return checked.get(location) === String(file.hash).toLowerCase();
+}
+
+// Removes stored bytes once no record sharing them is live and every expired one
+// has an intact archive copy. Run only on committed state: a rolled-back expiry
+// must still find its file.
+function releaseExpiredBytes() {
+    const stored = new Map();
+    for (const file of Object.values(DB.files)) {
+        if (!stored.has(file.path)) stored.set(file.path, []);
+        stored.get(file.path).push(file);
+    }
+    const checked = new Map();
+    for (const [location, records] of stored) {
+        if (records.some(file => !file.expired && !file.missing) || !records.some(file => file.expired) || !fs.existsSync(location)) continue;
+        if (!records.every(file => !file.expired || intactArchive(file, checked))) continue;
+        try {
+            safePath(DATA_DIR, path.relative(DATA_DIR, location));
+            fs.rmSync(location, { force: true });
+        } catch { console.error('[FILES] Expired file removal failed; will retry'); }
+    }
+}
+
 function expireCompletedFiles(now = Date.now()) {
+    const checked = new Map();
     for (const file of Object.values(DB.files)) {
         if (file.expired || now - file.createdAt < FILE_RETENTION_MS || DOWNLOADS_IN_PROGRESS.has(file.id)) continue;
+        // Identical content already archived: share that copy instead of storing another.
+        const twin = Object.values(DB.files).find(other => other.expired && sameContent(other, file.hash, file.size) && intactArchive(other, checked));
+        if (twin) {
+            file.expiresAt = file.createdAt + FILE_RETENTION_MS;
+            file.expired = true;
+            if (twin.archivePath) file.archivePath = twin.archivePath;
+            else file.archiveSource = twin.archiveSource;
+            continue;
+        }
         const destination = path.join(STAGING_DIR, 'files', `${file.id}-${path.basename(file.originalName)}`);
         fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
         let moved = false;
@@ -424,16 +502,19 @@ async function runArchiveJobs(now = Date.now(), force = false) {
             // Inputs are removed only after bundle creation, tar validation, and checksumming succeeded.
             for (const input of bucket.inputs) {
                 if (input.source && input.name.startsWith('files/')) {
-                    const fileId = path.basename(input.name).split('-')[0];
-                    const file = DB.files[fileId];
-                    if (file?.expired) {
+                    // Records with identical content share this staged copy.
+                    const sharing = Object.values(DB.files).filter(file => file.expired && file.archiveSource === input.path);
+                    const named = DB.files[path.basename(input.name).split('-')[0]];
+                    if (named?.expired || sharing.length) {
                         const permanent = path.join(FILE_ARCHIVE_DIR, path.basename(input.path));
                         fs.mkdirSync(FILE_ARCHIVE_DIR, { recursive: true, mode: 0o700 });
                         if (!fs.existsSync(permanent)) { fs.copyFileSync(input.path, permanent); syncFile(permanent); syncFile(FILE_ARCHIVE_DIR); }
                         const metaPath = `${input.path}.json`;
                         if (fs.existsSync(metaPath)) { fs.copyFileSync(metaPath, `${permanent}.json`); syncFile(`${permanent}.json`); }
-                        file.archivePath = permanent;
-                        delete file.archiveSource;
+                        for (const file of new Set([...sharing, ...(named?.expired ? [named] : [])])) {
+                            file.archivePath = permanent;
+                            delete file.archiveSource;
+                        }
                     }
                 } else if (input.name.startsWith('accounts/')) {
                     // Account archive JSON is retained as the restore source; it contains only data
@@ -469,11 +550,18 @@ async function runArchiveJobs(now = Date.now(), force = false) {
     finally { archiveRunPromise = null; }
 }
 
+// Account deletions commit before the slow archive step, which runs in its own
+// transaction: nothing outside the gate may act on a deletion that could roll back.
 async function runLifecycle(now = Date.now()) {
-    cleanupInvites(now);
-    purgeInactiveUsers(now);
-    expireCompletedFiles(now);
-    try { await runArchiveJobs(now); } catch { console.error('[ARCHIVE] Scheduled archive failed; will retry'); }
+    await gate.run(() => {
+        cleanupInvites(now);
+        purgeInactiveUsers(now);
+        expireCompletedFiles(now);
+    });
+    await gate.exclusive(releaseExpiredBytes);
+    await gate.run(async () => {
+        try { await runArchiveJobs(now); } catch { console.error('[ARCHIVE] Scheduled archive failed; will retry'); }
+    });
 }
 
 function createInvite(createdBy) {
@@ -494,7 +582,7 @@ function bearer(req) {
 
 function requireAdmin(req, res, next) {
     const token = bearer(req);
-    const session = DB.adminSessions[token];
+    const session = findSession(DB.adminSessions, token);
     if (!session || session.expiresAt <= Date.now()) {
         if (session) delete DB.adminSessions[token];
         return res.status(401).json({ error: 'Administrator authentication required' });
@@ -531,12 +619,13 @@ cleanupStaleUploads();
 const background = work => { if (gate.busy) return; return gate.run(work).catch(() => console.error('[STORAGE] Background operation failed; retained for retry')); };
 const uploadCleanupTimer = setInterval(() => background(cleanupStaleUploads), UPLOAD_CLEANUP_INTERVAL_MS);
 uploadCleanupTimer.unref?.();
-background(() => runLifecycle());
+const lifecycle = () => runLifecycle().catch(() => console.error('[ACCOUNT] Lifecycle unavailable; will retry'));
+lifecycle();
 let lifecyclePending = false;
 const lifecycleTimer = setInterval(() => {
     if (lifecyclePending) return;
     lifecyclePending = true;
-    gate.run(() => runLifecycle()).catch(() => console.error('[ACCOUNT] Lifecycle unavailable; will retry')).finally(() => { lifecyclePending = false; });
+    lifecycle().finally(() => { lifecyclePending = false; });
 }, LIFECYCLE_INTERVAL_MS);
 lifecycleTimer.unref?.();
 
@@ -545,60 +634,101 @@ const maintenanceTimer = setInterval(() => gate.exclusive(() => maintenance.runD
 maintenanceTimer.unref?.();
 
 // SFTP control is loopback-only with a dedicated secret, never a website bearer token.
-// Run under the same durable writer gate but use a separate route to avoid user-auth refresh.
+// It does not take the website writer gate: each handler runs synchronously against
+// the in-memory accounts, and only activity is written, to its own database. The
+// gate is used just when an account itself must change (expiry, a new space).
+const spaceOf = user => user.sftpSpaceId ? sftp.space(user) : null;
+let sftpInventory = [];
+async function sftpTick({connections = [], usage = {}, revoked = [], managed = [], empty = [], serviceUp = false, error = null}) {
+    if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || !Array.isArray(empty) || empty.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
+    const gone = new Set(revoked);
+    // REST connection snapshots are usage/health only, never activity authority.
+    // Only an approved account is given a space, or a new one after a purge.
+    const needsSpace = user => sftp.approved(user) && (!user.sftpSpaceId || gone.has(spaceOf(user)));
+    const stale = now => Object.values(DB.users).some(user => !user.deletedAt &&
+        (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || needsSpace(user)));
+    // An idle tick writes nothing. A busy website is never waited for.
+    if (!gate.busy && stale(Date.now())) await gate.run(() => {
+        const now = Date.now();
+        for (const user of Object.values(DB.users)) {
+            if (user.deletedAt || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)) continue;
+            if (needsSpace(user)) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
+        }
+        purgeInactiveUsers(now);
+    });
+    const now = Date.now();
+    // The supervisor purges every space missing from this list, so an account that
+    // has one stays listed when SFTP access is off; 'enabled' only closes it.
+    let users = Object.values(DB.users).filter(user => user.sftpSpaceId && !sftp.expired(user,ACCOUNT_INACTIVITY_MS,now))
+        .map(user => ({userId:user.userId,space:spaceOf(user),username:sftp.loginName(user),expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,enabled:sftp.approved(user)}));
+    // A removal is irreversible, so none is reported while a change is uncommitted or still due.
+    if (gate.busy || stale(now)) {
+        const listed = new Set(users.map(user => user.userId));
+        users = users.concat(sftpInventory.filter(user => !listed.has(user.userId)));
+    }
+    sftpInventory = users;
+    sftpHealth.revoked = gone;
+    Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed),empty:new Set(empty)});
+    return {installation:installationId,users};
+}
+const sftpHealthy = now => sftpHealth.serviceUp && now - sftpHealth.at <= 2500 && !sftpHealth.error;
+// null means not measured right now. Zero is reported for a space that has never
+// had a home directory, which the supervisor checks on disk.
+function sftpUsage(user) {
+    if (!sftpHealthy(Date.now())) return null;
+    if (user.sftpSpaceId && sftpHealth.empty.has(spaceOf(user))) return 0;
+    const used = sftpHealth.usage[sftp.loginName(user)];
+    return Number.isSafeInteger(used) ? used : null;
+}
+function sftpControl(action, body) {
+    const now = Date.now();
+    if (action === 'begin' || action === 'finish') {
+        const {username, space, token, success, version = 0} = body;
+        const user = lookup(DB.users, username);
+        if (!user || user.deletedAt || !sftp.approved(user) || version !== (user.authVersion || 0) || spaceOf(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
+        if (action === 'finish') {
+            if (typeof token !== 'string' || typeof success !== 'boolean' || !sftp.finish(user,token,success,now)) return null;
+            // Durable before the gateway may answer the client.
+            if (success) sftpActivity.record(user);
+            return {accepted:true};
+        }
+        if (!sftpHealthy(now)) return null;
+        const admission = sftp.begin(user,ACCOUNT_INACTIVITY_MS,now);
+        return admission ? {token:admission} : null;
+    }
+    if (!['auth','gateway-auth'].includes(action)) return null;
+    // 503, not a refusal: the gateway must not count an outage against the client.
+    if (!sftpHealthy(now)) throw new Error('SFTP service unhealthy');
+    const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = body;
+    // SFTPGo calls back ('auth') with the internal name, which may be a 35-character userId.
+    const nameLimit = action === 'auth' ? 64 : 32;
+    if (typeof username !== 'string' || username.length > nameLimit || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
+    // The gateway authenticates by login name; SFTPGo calls back with the stable one.
+    const user = action === 'auth'
+        ? Object.values(DB.users).find(item => !item.deletedAt && sftp.loginName(item) === username) : lookup(DB.users, username);
+    if (!user || !sftp.approved(user) || !user.sftpSpaceId || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(spaceOf(user)) || !sftpHealth.managed.has(spaceOf(user))) return null;
+    if (action === 'auth') {
+        if (!sftp.redeem(user,password,now)) return null;
+        user.lastActivityAt=now;
+        sftpActivity.record(user);
+        return sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS);
+    }
+    const key = `${String(ip || '').slice(0,64)}:${username}`;
+    let bucket = sftpAuthFailures.get(key);
+    if (bucket && bucket.until > now && bucket.count >= 10) return null;
+    if (!bucket || bucket.until <= now) bucket = {count:0,until:now+15*60_000};
+    bucket.count += 1; sftpAuthFailures.set(key,bucket);
+    for (const [name,item] of sftpAuthFailures) if (item.until <= now) sftpAuthFailures.delete(name);
+    if (sftpAuthFailures.size > 4096) return null;
+    if (!passwordMatches(user.passwordHash,password)) return null;
+    sftpAuthFailures.delete(key);
+    return {...sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS),upstreamPassword:sftp.ticket(user,now),authVersion:user.authVersion || 0};
+}
 app.post('/internal/sftp/:action', async (req,res) => {
     if (!sftpConfig || !sftp.authorized(req,sftpConfig.secret)) return res.status(403).json({error:'Forbidden'});
     try {
-        const result = await gate.run(() => {
-            const now = Date.now();
-            if (req.params.action === 'begin' || req.params.action === 'finish') {
-                const {username, space, token, success} = req.body || {};
-                const user = DB.users[username];
-                if (!user || user.deletedAt || sftp.space(user) !== space || sftpHealth.revoked.has(space) || !sftpHealth.managed.has(space)) return null;
-                if (req.params.action === 'finish') {
-                    if (typeof token !== 'string' || typeof success !== 'boolean') return null;
-                    return sftp.finish(user,token,success,now) ? {accepted:true} : null;
-                }
-                if (!sftpHealth.serviceUp || now-sftpHealth.at>2500 || sftpHealth.error) return null;
-                const admission = sftp.begin(user,ACCOUNT_INACTIVITY_MS,now);
-                return admission ? {token:admission} : null;
-            }
-            if (req.params.action === 'tick') {
-                const {connections = [], usage = {}, revoked = [], managed = [], serviceUp = false, error = null} = req.body || {};
-                if (!Array.isArray(connections) || connections.length > 2000 || !Array.isArray(revoked) || revoked.length > 10000 || !Array.isArray(managed) || managed.length > 10000 || typeof usage !== 'object' || !usage) throw new Error('Invalid control report');
-                sftpHealth.revoked = new Set(revoked);
-                for (const user of Object.values(DB.users)) {
-                    // REST connection snapshots are usage/health only, never activity authority.
-                    if (sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)) continue;
-                    if (sftpHealth.revoked.has(sftp.space(user))) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
-                }
-                purgeInactiveUsers(now);
-                // Lease publication only after this transaction commits.
-                gate.defer(() => { Object.assign(sftpHealth,{at:Date.now(),serviceUp:serviceUp === true,error:typeof error === 'string' ? error.slice(0,160) : null,usage,managed:new Set(managed)}); });
-                return {users:Object.values(DB.users).filter(user => !sftp.expired(user,ACCOUNT_INACTIVITY_MS,now)).map(user => ({userId:user.userId,space:sftp.space(user),username:user.username,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA}))};
-            }
-            if (!['auth','gateway-auth'].includes(req.params.action)) return null;
-            if (!sftpHealth.serviceUp || now - sftpHealth.at > 2500 || sftpHealth.error) return null;
-            const {username,password,protocol,public_key,keyboard_interactive,tls_cert,ip} = req.body || {};
-            if (typeof username !== 'string' || username.length > 32 || typeof password !== 'string' || !password || password.length > 128 || protocol !== 'SSH' || public_key || keyboard_interactive || tls_cert) return null;
-            const user = DB.users[username];
-            if (!user || sftp.expired(user,ACCOUNT_INACTIVITY_MS,now) || sftpHealth.revoked.has(sftp.space(user)) || !sftpHealth.managed.has(sftp.space(user))) return null;
-            if (req.params.action === 'auth') {
-                if (!sftp.redeem(user,password,now)) return null;
-                user.lastActivityAt=now;
-                return sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS);
-            }
-            const key = `${String(ip || '').slice(0,64)}:${username}`;
-            let bucket = sftpAuthFailures.get(key);
-            if (bucket && bucket.until > now && bucket.count >= 10) return null;
-            if (!bucket || bucket.until <= now) bucket = {count:0,until:now+15*60_000};
-            bucket.count += 1; sftpAuthFailures.set(key,bucket);
-            for (const [name,item] of sftpAuthFailures) if (item.until <= now) sftpAuthFailures.delete(name);
-            if (sftpAuthFailures.size > 4096) return null;
-            if (!passwordMatches(user.passwordHash,password)) return null;
-            sftpAuthFailures.delete(key);
-            return {...sftp.descriptor(user,sftpConfig.root,ACCOUNT_INACTIVITY_MS),upstreamPassword:sftp.ticket(user,now)};
-        });
+        if (gate.failed || gate.closing) throw new Error('Storage unavailable');
+        const result = req.params.action === 'tick' ? await sftpTick(req.body || {}) : sftpControl(req.params.action, req.body || {});
         if (!result) return res.status(403).json({error:'SFTP authentication unavailable or denied'});
         res.set('Cache-Control','no-store').json(result);
     } catch { res.status(503).json({error:'SFTP control unavailable'}); }
@@ -625,7 +755,7 @@ app.post('/api/login', createRateLimiter({
         }
 
         const now = Date.now();
-        let user = DB.users[username];
+        let user = lookup(DB.users, username);
         if (user && (user.deletedAt || sftp.expired(user, ACCOUNT_INACTIVITY_MS, now))) {
             deleteAccount(user.userId, 'inactive');
             user = undefined;
@@ -648,7 +778,7 @@ app.post('/api/login', createRateLimiter({
             }
             cleanupInvites(now);
             const inviteCode = typeof req.body.inviteCode === 'string' ? req.body.inviteCode : '';
-            const invite = DB.invites[inviteCode];
+            const invite = lookup(DB.invites, inviteCode);
             if (!invite || invite.expiresAt <= now || (invite.createdBy !== 'admin' && !findUserById(invite.createdBy))) {
                 return res.status(400).json({ error: 'A valid invitation code is required' });
             }
@@ -656,6 +786,7 @@ app.post('/api/login', createRateLimiter({
             if (DB.inviteHistory[inviteCode]) DB.inviteHistory[inviteCode].redeemedAt = now;
             user = createNewUser(username, password);
             user.invitedBy = invite.createdBy;
+            claimSftpName(user);
         }
 
         DB.users[username] = user;
@@ -715,7 +846,8 @@ app.post('/api/admin/logout', (req, res) => {
 });
 
 app.post('/api/admin/invites', (req, res) => {
-    const count = req.body?.count === undefined ? 1 : Number(req.body.count);
+    const requested = req.body?.count === undefined ? 1 : req.body.count;
+    const count = ['number', 'string'].includes(typeof requested) ? Number(requested) : NaN;
     if (!Number.isSafeInteger(count) || count < 1 || count > 1000) return res.status(400).json({ error: 'Invite count must be between 1 and 1000' });
     res.json({ invites: Array.from({ length: count }, () => createInvite('admin')) });
 });
@@ -740,7 +872,7 @@ app.get('/api/admin/invites/:id/code', (req, res) => {
 
 app.get('/api/admin/users', (req,res) => {
     const healthy = !!sftpConfig && sftpHealth.serviceUp && Date.now() - sftpHealth.at <= 2500 && !sftpHealth.error;
-    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:healthy && Number.isSafeInteger(sftpHealth.usage[user.username]) ? sftpHealth.usage[user.username] : null}))});
+    res.set('Cache-Control','no-store').json({sftp:{enabled:!!sftpConfig,available:healthy,lastReportAt:sftpHealth.at || null,error:sftpHealth.error},users:Object.values(DB.users).filter(user => !user.deletedAt).map(user => ({userId:user.userId,username:user.username,createdAt:user.registerDate,lastActivityAt:user.lastActivityAt || user.lastLogin || user.registerDate,expiresAt:sftp.deadline(user,ACCOUNT_INACTIVITY_MS),expired:sftp.expired(user,ACCOUNT_INACTIVITY_MS),neverExpires:user.neverExpires === true,quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA,usedBytes:sftpUsage(user),sftpAccess:sftp.accessState(user),sftpRequestedAt:user.sftpRequestedAt || null}))});
 });
 app.post('/api/admin/users/:userId/policy', (req,res) => {
     const user = findActiveUserById(req.params.userId);
@@ -749,6 +881,32 @@ app.post('/api/admin/users/:userId/policy', (req,res) => {
     try { policy = sftp.validatePolicy(req.body); } catch (error) { return res.status(400).json({error:error.message}); }
     Object.assign(user,policy,{sftpPolicyChangedAt:Date.now(),sftpPolicyChangedBy:req.adminUser});
     res.json({success:true,application:'SFTP changes apply on the next healthy supervisor sweep; connected sessions are disconnected for quota/policy changes.'});
+});
+
+// Opening, resizing, declining and turning off SFTP. Turning it off keeps the
+// account's space and files; only account deletion or expiry removes them.
+app.post('/api/admin/users/:userId/sftp', (req,res) => {
+    const user = findActiveUserById(req.params.userId);
+    if (!user) return res.status(404).json({error:'Active account not found'});
+    const {access, quotaBytes} = req.body || {};
+    if (!['approved','declined','off'].includes(access) || (quotaBytes !== undefined && (access !== 'approved' || !sftp.validQuota(quotaBytes)))) {
+        return res.status(400).json({error:'Provide access approved, declined or off, with an integer quotaBytes only when approving'});
+    }
+    const state = sftp.accessState(user);
+    if (access === 'declined' && state !== 'requested') return res.status(409).json({error:'This account has no pending SFTP request'});
+    if (access === 'off' && state !== 'approved') return res.status(409).json({error:'SFTP access is not on for this account'});
+    if (access === 'approved') {
+        user.sftpAccess = 'approved';
+        user.sftpQuotaBytes = quotaBytes ?? user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA;
+    } else if (access === 'declined') user.sftpAccess = 'declined';
+    else {
+        delete user.sftpAccess;
+        // Open connections stay refused even if access is given back before the next sweep.
+        user.authVersion = (user.authVersion || 0) + 1;
+    }
+    delete user.sftpRequestedAt;
+    Object.assign(user,{sftpPolicyChangedAt:Date.now(),sftpPolicyChangedBy:req.adminUser});
+    res.json({success:true,sftpAccess:sftp.accessState(user),quotaBytes:user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA});
 });
 
 app.get('/api/admin/accounts', (req, res) => {
@@ -841,6 +999,7 @@ function deleteAccount(userId, reason = 'manual') {
     if (!user) return false;
     const existingPending = DB.pendingAccountArchives[userId];
     if (user.deletedAt && !existingPending) return false;
+    removeAvatar(user);
     const relations = existingPending?.relations || Object.fromEntries(Object.entries(DB.dmRelations).filter(([, relation]) => relation.requesterId === userId || relation.recipientId === userId));
     const entry = existingPending || {
         user: { ...user },
@@ -890,13 +1049,18 @@ function deleteAccount(userId, reason = 'manual') {
 }
 
 function restoreAccount(userId) {
-    const entry = DB.archivedUsers[userId] || DB.pendingAccountArchives[userId];
+    const entry = lookup(DB.archivedUsers, userId) || lookup(DB.pendingAccountArchives, userId);
     if (!entry) return { error: 'Archived account not found', status: 404 };
     const existing = DB.users[entry.user.username];
     if (existing && (!existing.deletedAt || existing.userId !== userId)) return { error: 'Username is already in use', status: 409 };
-    const user = { ...entry.user, lastActivityAt: Date.now(), sftpSpaceId: crypto.randomBytes(16).toString('hex') };
+    // The SFTP decision is restored; the old personal files were purged, so an
+    // approved account gets an empty space and any other account none.
+    const user = { ...entry.user, lastActivityAt: Date.now() };
     delete user.deletedAt;
+    if (sftp.approved(user)) user.sftpSpaceId = crypto.randomBytes(16).toString('hex');
+    else delete user.sftpSpaceId;
     if (DB.users[user.username]?.deletedAt) delete DB.users[user.username];
+    claimSftpName(user);
     DB.users[user.username] = user;
     DB.archivedUsers[userId] = entry;
     for (const groupId of entry.groupIds || []) {
@@ -907,6 +1071,161 @@ function restoreAccount(userId) {
     delete DB.archivedUsers[userId]; delete DB.pendingAccountArchives[userId];
     return { userId, username: user.username };
 }
+
+// SFTPGo accounts, quota use and homes are keyed by name, so an account keeps
+// one for life; another account that would get the same one uses its ID.
+function claimSftpName(user) {
+    if (Object.values(DB.users).some(other => other.userId !== user.userId && sftp.loginName(other) === sftp.loginName(user))) {
+        user.sftpName = user.userId;
+    }
+}
+
+function removeAvatar(user) {
+    const file = user.avatar?.file;
+    if (!file) return;
+    delete user.avatar;
+    // Only after the change is durable.
+    gate.defer(() => { try { fs.rmSync(path.join(AVATAR_DIR, file), { force: true }); } catch {} });
+}
+
+function publicProfile(userId) {
+    const user = findUserById(userId);
+    if (!user) return { username: getUserName(userId), nickname: null, avatar: null };
+    return { username: user.username, nickname: user.nickname || null, avatar: user.avatar?.version || null };
+}
+
+// Everyone signed in may show this user, so tell them to reload it.
+function announceProfile(userId) { io.emit('user:profile', { userId }); }
+
+const credentialLimit = createRateLimiter({ windowMs: 15 * 60_000, limit: 10,
+    classify: req => ({ key: req.userId, limit: 10 }) });
+const avatarLimit = createRateLimiter({ windowMs: 15 * 60_000, limit: 20,
+    classify: req => ({ key: req.userId, limit: 20 }) });
+
+app.get('/api/profile', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ userId: req.userId, ...publicProfile(req.userId) });
+});
+
+app.post('/api/profile', (req, res) => {
+    const nickname = profile.cleanNickname(req.body?.nickname);
+    if (nickname === undefined) return res.status(400).json({ error: `Nickname must be 1-${profile.NICKNAME_MAX} visible characters without @ or #` });
+    const user = findUserById(req.userId);
+    if (nickname === null) delete user.nickname; else user.nickname = nickname;
+    announceProfile(req.userId);
+    res.json({ userId: req.userId, ...publicProfile(req.userId) });
+});
+
+// 403, not 401: a mistyped password must not sign the browser out.
+function confirmPassword(user, password, res) {
+    if (typeof password === 'string' && password && password.length <= 128 && passwordMatches(user.passwordHash, password)) return true;
+    res.status(403).json({ error: 'Current password is incorrect' });
+    return false;
+}
+
+function usernameTaken(username, userId) {
+    const wanted = username.toLowerCase();
+    const others = [...Object.values(DB.users),
+        ...[...Object.values(DB.archivedUsers), ...Object.values(DB.pendingAccountArchives)].map(entry => entry.user)];
+    return adminCredentials?.username.toLowerCase() === wanted ||
+        others.some(other => other.userId !== userId && other.username.toLowerCase() === wanted);
+}
+
+app.post('/api/profile/username', credentialLimit, (req, res) => {
+    const { username, currentPassword } = req.body || {};
+    if (typeof username !== 'string' || !profile.USERNAME.test(username)) {
+        return res.status(400).json({ error: 'Username must be 3-32 letters, digits, underscores, dots or hyphens' });
+    }
+    const user = findUserById(req.userId);
+    if (!confirmPassword(user, currentPassword, res)) return;
+    if (usernameTaken(username, req.userId)) return res.status(409).json({ error: 'Username is already in use' });
+    if (username !== user.username) {
+        user.sftpName = sftp.loginName(user);
+        delete DB.users[user.username];
+        user.username = username;
+        DB.users[username] = user;
+        announceProfile(req.userId);
+    }
+    res.json({ userId: req.userId, ...publicProfile(req.userId) });
+});
+
+app.post('/api/profile/password', credentialLimit, (req, res) => {
+    const { newPassword, currentPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 128) {
+        return res.status(400).json({ error: 'New password must be 8-128 characters' });
+    }
+    const user = findUserById(req.userId);
+    if (!confirmPassword(user, currentPassword, res)) return;
+    user.passwordHash = hashPassword(newPassword);
+    user.authVersion = (user.authVersion || 0) + 1;
+    const current = bearer(req);
+    for (const [token, session] of Object.entries(DB.sessions)) {
+        if (session.userId === req.userId && token !== current) delete DB.sessions[token];
+    }
+    for (const socket of io.sockets.sockets.values()) {
+        if (socket.userId === req.userId && socket.authToken !== current) gate.defer(() => socket.disconnect(true));
+    }
+    res.json({ success: true });
+});
+
+app.post('/api/profile/avatar', avatarLimit, (req, res) => {
+    const image = profile.imageType(req.body);
+    if (!image) return res.status(415).json({ error: 'Avatar must be a PNG, JPEG, GIF or WebP image' });
+    const user = findUserById(req.userId);
+    const version = crypto.randomBytes(8).toString('hex');
+    const file = `${user.userId}-${version}.${image.extension}`;
+    const destination = path.join(AVATAR_DIR, file);
+    fs.writeFileSync(destination, req.body, { flag: 'wx', mode: 0o600 });
+    syncFile(destination); syncFile(AVATAR_DIR);
+    removeAvatar(user);
+    user.avatar = { file, version, type: image.type };
+    announceProfile(req.userId);
+    res.json({ userId: req.userId, ...publicProfile(req.userId) });
+});
+
+app.post('/api/profile/avatar/remove', (req, res) => {
+    removeAvatar(findUserById(req.userId));
+    announceProfile(req.userId);
+    res.json({ userId: req.userId, ...publicProfile(req.userId) });
+});
+
+function ownSftp(user) {
+    const state = sftp.accessState(user), approved = state === 'approved';
+    const quotaBytes = approved ? user.sftpQuotaBytes ?? sftp.DEFAULT_QUOTA : null;
+    const usedBytes = approved ? sftpUsage(user) : null;
+    // A quota may be lowered below what is already stored.
+    return { state, serviceEnabled: !!sftpConfig, quotaBytes, usedBytes,
+        remainingBytes: usedBytes === null ? null : Math.max(0, quotaBytes - usedBytes) };
+}
+const sftpRequestLimit = createRateLimiter({ windowMs: 15 * 60_000, limit: 10,
+    classify: req => ({ key: req.userId, limit: 10 }) });
+
+app.get('/api/profile/sftp', (req, res) => {
+    res.set('Cache-Control', 'no-store').json(ownSftp(findUserById(req.userId)));
+});
+
+// Asking again while pending or approved changes nothing.
+app.post('/api/profile/sftp/request', sftpRequestLimit, (req, res) => {
+    const user = findUserById(req.userId);
+    if (['none', 'declined'].includes(sftp.accessState(user))) {
+        user.sftpAccess = 'requested';
+        user.sftpRequestedAt = Date.now();
+    }
+    res.json(ownSftp(user));
+});
+
+app.get('/api/users/profiles', (req, res) => {
+    const ids = String(req.query.ids || '').split(',').filter(Boolean).slice(0, 100);
+    res.set('Cache-Control', 'no-store').json(Object.fromEntries(ids.map(id => [id, publicProfile(id)])));
+});
+
+app.get('/api/users/:userId/avatar', (req, res) => {
+    const avatar = findUserById(req.params.userId)?.avatar;
+    let bytes;
+    try { bytes = avatar && fs.readFileSync(safePath(DATA_DIR, `archive/avatars/${avatar.file}`)); } catch { bytes = null; }
+    if (!bytes) return res.status(404).json({ error: 'No avatar' });
+    res.set({ 'Content-Type': avatar.type, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox", 'Cross-Origin-Resource-Policy': 'same-origin' }).send(bytes);
+});
 
 app.delete('/api/account', (req, res) => {
     try {
@@ -953,7 +1272,7 @@ function getUserName(userId) {
     // Slow lookup but fine for memory db
     const user = Object.values(DB.users).find(u => u.userId === userId);
     if (user) return user.username;
-    return DB.archivedUsers[userId] || DB.pendingAccountArchives[userId] ? '已注銷用戶' : userId;
+    return lookup(DB.archivedUsers, userId) || lookup(DB.pendingAccountArchives, userId) ? '已注銷用戶' : userId;
 }
 
 app.get('/api/dm-requests', (req, res) => {
@@ -995,7 +1314,7 @@ app.post('/api/dm-requests/:userId/:decision', (req, res) => {
 });
 
 app.post('/api/groups', (req, res) => {
-    const { name } = req.body;
+    const { name } = req.body || {};
     const creatorId = req.userId;
     if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Group name required' });
     const newGroup = {
@@ -1017,9 +1336,9 @@ app.post('/api/groups', (req, res) => {
 
 app.post('/api/groups/:id/members', (req, res) => {
     const { id } = req.params;
-    const { inputId } = req.body; // inputId could be username or #userId
+    const { inputId } = req.body || {}; // inputId could be username or #userId
 
-    if (!inputId) return res.status(400).json({ error: "Missing inputId" });
+    if (typeof inputId !== 'string' || !inputId) return res.status(400).json({ error: "Missing inputId" });
 
     const group = DB.groups.find(g => g.id === id);
     if (!group) return res.status(404).json({ error: "Group not found" });
@@ -1030,7 +1349,7 @@ app.post('/api/groups/:id/members', (req, res) => {
         const actualId = inputId.substring(1);
         targetUser = Object.values(DB.users).find(u => u.userId === actualId);
     } else {
-        targetUser = DB.users[inputId];
+        targetUser = lookup(DB.users, inputId);
     }
 
     if (!targetUser) {
@@ -1053,7 +1372,7 @@ app.post('/api/groups/:id/members', (req, res) => {
 
 app.get('/api/users/resolve', (req, res) => {
     let { identifier } = req.query;
-    if (!identifier || !identifier.trim()) return res.status(400).json({ error: "Missing identifier" });
+    if (typeof identifier !== 'string' || !identifier.trim()) return res.status(400).json({ error: "Missing identifier" });
 
     identifier = identifier.trim();
     let user;
@@ -1064,7 +1383,7 @@ app.get('/api/users/resolve', (req, res) => {
         user = Object.values(DB.users).find(u => u.userId === actualId);
     } else {
         // Username search
-        user = DB.users[identifier];
+        user = lookup(DB.users, identifier);
     }
 
     if (!user) {
@@ -1083,21 +1402,19 @@ app.get('/api/users/resolve', (req, res) => {
 app.get('/api/users/names', (req, res) => {
     // Helper to resolve specific IDs
     // The frontend sends ?ids=id1,id2
-    const ids = (req.query.ids || '').split(',').slice(0, 100);
-    const map = {};
-    ids.forEach(id => {
-        map[id] = getUserName(id);
-    });
-    res.json(map);
+    const { ids = '' } = req.query;
+    if (typeof ids !== 'string') return res.status(400).json({ error: 'ids must be one comma-separated value' });
+    // fromEntries defines own properties, so an ID like __proto__ stays a plain key.
+    res.json(Object.fromEntries(ids.split(',').slice(0, 100).map(id => [id, getUserName(id)])));
 });
 
 // --- File Upload Routes ---
 
 // 1. Init Upload
 app.post('/api/upload/init', (req, res) => {
-    const { filename, size, mime, hash } = req.body;
+    const { filename, size, mime, hash } = req.body || {};
     const userId = req.userId;
-    if (typeof filename !== 'string' || !filename.trim() || filename.length > 255 || !Number.isSafeInteger(size) || size < 0 || size > 25 * 1024 * 1024 || !/^[a-f0-9]{64}$/i.test(hash || '')) {
+    if (typeof filename !== 'string' || !filename.trim() || filename.length > 255 || !Number.isSafeInteger(size) || size < 0 || size > 25 * 1024 * 1024 || typeof hash !== 'string' || !/^[a-f0-9]{64}$/i.test(hash)) {
         return res.status(400).json({ error: 'Invalid upload metadata (maximum 25 MB)' });
     }
 
@@ -1108,13 +1425,6 @@ app.post('/api/upload/init', (req, res) => {
     if (userUploads.length >= 3 || userOutstandingBytes + size > 50 * 1024 * 1024 ||
         activeUploads.length >= 100 || globalOutstandingBytes + size > 512 * 1024 * 1024) {
         return res.status(429).json({ error: 'Upload quota reached; complete or retry later' });
-    }
-
-    // De-duplication check
-    const existingFile = Object.values(DB.files).find(f => !f.missing && !f.expired && f.hash === hash && f.size === size);
-    if (existingFile && userCanAccessFile(userId, existingFile.id)) {
-        console.log('[UPLOAD] Deduplication match');
-        return res.json({ fileId: existingFile.id, exists: true });
     }
 
     const uploadId = generateId('upload');
@@ -1135,74 +1445,140 @@ app.post('/api/upload/init', (req, res) => {
         chunksWriting: new Set(),
         completing: false,
         createdAt: Date.now(),
-        lastActivityAt: Date.now()
+        lastActivityAt: Date.now(),
+        // Offered whether or not the content is stored, so a hash alone learns nothing from it.
+        challenge: { nonce: crypto.randomBytes(32).toString('hex'), expiresAt: Date.now() + UPLOAD_PROOF_TTL_MS }
     };
 
     console.log('[UPLOAD] Initialized');
-    res.json({ uploadId, exists: false });
+    const { nonce, expiresAt } = DB.uploads[uploadId].challenge;
+    res.json({ uploadId, exists: false, proof: { nonce, expiresAt } });
+});
+
+function addFileRecord(fileId, session, storedPath) {
+    const now = Date.now();
+    DB.files[fileId] = {
+        id: fileId, hash: session.hash, originalName: session.originalName,
+        size: session.totalSize, mimeType: session.mimeType, path: storedPath,
+        createdBy: session.userId, createdAt: now, expiresAt: now + FILE_RETENTION_MS
+    };
+}
+
+// Instant upload: the caller proves it holds the whole file by hashing our nonce
+// with it, and gets its own record over the stored bytes. One try per upload;
+// anything else leaves the upload open for ordinary chunks. The limit bounds how
+// often an account can make the server hash a stored file.
+const proofLimit = createRateLimiter({ windowMs: 10 * 60_000, limit: 30, classify: req => ({ key: `proof:${req.userId}`, limit: 30 }) });
+app.post('/api/upload/proof', proofLimit, (req, res) => {
+    const { uploadId, proof } = req.body || {};
+    if (typeof uploadId !== 'string') return res.status(400).json({ error: 'uploadId must be text' });
+    const session = lookup(DB.uploads, uploadId);
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    if (session.userId !== req.userId) return res.status(403).json({ error: 'Upload access denied' });
+    if (session.completing) return res.status(409).json({ error: 'Upload is already completing' });
+    const challenge = session.challenge;
+    delete session.challenge;
+    const refuse = () => res.status(409).json({ error: 'Instant upload unavailable; upload the file' });
+    if (!challenge || Date.now() >= challenge.expiresAt || typeof proof !== 'string' || !/^[a-f0-9]{64}$/i.test(proof)) return refuse();
+    const stored = Object.values(DB.files).find(file => !file.missing && !file.expired && Date.now() < file.expiresAt &&
+        sameContent(file, session.hash, session.totalSize) && storedBytesPresent(file));
+    if (!stored) return refuse();
+    let expected;
+    try { expected = crypto.createHash('sha256').update(challenge.nonce).update(fs.readFileSync(stored.path)).digest(); }
+    catch { return refuse(); }
+    if (!crypto.timingSafeEqual(expected, Buffer.from(proof, 'hex'))) return refuse();
+
+    const fileId = generateId('file');
+    addFileRecord(fileId, session, stored.path);
+    gate.defer(() => { try { fs.rmSync(session.tempDir, { recursive: true, force: true }); } catch {} });
+    delete DB.uploads[uploadId];
+    res.json({ fileId, success: true });
 });
 
 // 2. Chunk Upload
-app.post('/api/upload/chunk', (req, res) => {
-    const { uploadId, chunkIndex } = req.query;
-    const uploadSession = DB.uploads[uploadId];
-
-    if (!uploadSession) return res.status(404).json({ error: "Upload session not found" });
-    if (uploadSession.userId !== req.userId) return res.status(403).json({ error: 'Upload access denied' });
-    if (uploadSession.completing) return res.status(409).json({ error: 'Upload is completing' });
-    if (!/^\d{1,5}$/.test(String(chunkIndex)) || Number(chunkIndex) >= uploadSession.totalChunks) return res.status(400).json({ error: 'Invalid chunk index' });
+// The body is received to a .part file before the storage gate is taken; the
+// route below, under the gate, only records it.
+function chunkTarget(uploadId, chunkIndex, userId) {
+    if (typeof uploadId !== 'string' || typeof chunkIndex !== 'string') return { status: 400, error: 'uploadId and chunkIndex must each be given once' };
+    const session = lookup(DB.uploads, uploadId);
+    if (!session) return { status: 404, error: 'Upload session not found' };
+    if (session.userId !== userId) return { status: 403, error: 'Upload access denied' };
+    if (session.completing) return { status: 409, error: 'Upload is completing' };
+    if (!/^\d{1,5}$/.test(chunkIndex) || Number(chunkIndex) >= session.totalChunks) return { status: 400, error: 'Invalid chunk index' };
     const index = Number(chunkIndex);
-    const expectedBytes = index === uploadSession.totalChunks - 1
-        ? uploadSession.totalSize - index * 1024 * 1024
-        : 1024 * 1024;
-    const contentLength = req.get('content-length');
-    if (contentLength && Number(contentLength) !== expectedBytes) {
-        req.resume();
-        return res.status(400).json({ error: 'Chunk size does not match expected size' });
-    }
-    if (uploadSession.chunksReceived.includes(index) || uploadSession.chunksWriting.has(index)) {
-        return res.status(409).json({ error: 'Chunk already received' });
-    }
+    const expectedBytes = index === session.totalChunks - 1 ? session.totalSize - index * 1024 * 1024 : 1024 * 1024;
+    return { session, index, expectedBytes };
+}
 
-    const chunkPath = path.join(uploadSession.tempDir, `chunk_${index}`);
-    const writeStream = fs.createWriteStream(chunkPath);
-    let chunkBytes = 0;
-    uploadSession.chunksWriting.add(index);
+function receiveChunk(req, res, next) {
+    // Read-only checks. Anything that fails is left for requireAuth and the route
+    // to answer under the gate; the body is then never stored.
+    const login = findSession(DB.sessions, bearer(req));
+    const user = login && login.expiresAt > Date.now() && findUserById(login.userId);
+    if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) return next();
+    const { uploadId, chunkIndex } = req.query;
+    const { session, index, expectedBytes } = chunkTarget(uploadId, chunkIndex, login.userId);
+    const contentLength = req.get('content-length');
+    if (!session || (contentLength && Number(contentLength) !== expectedBytes) ||
+        session.chunksReceived.includes(index) || session.chunksWriting.has(index)) return next();
+
+    const partPath = path.join(session.tempDir, `chunk_${index}.part`);
+    let chunkBytes = 0, released = false;
+    session.chunksWriting.add(index);
+    const release = () => {
+        if (released) return; released = true;
+        session.chunksWriting.delete(index);
+        lookup(DB.uploads, uploadId)?.chunksWriting.delete(index);
+        try { fs.rmSync(partPath, { force: true }); } catch {}
+    };
     const limiter = new Transform({ transform(chunk, encoding, callback) {
         chunkBytes += chunk.length;
         if (chunkBytes > 1024 * 1024 || chunkBytes > expectedBytes) return callback(new Error('Chunk exceeds expected size'));
-        uploadSession.lastActivityAt = Date.now();
+        session.lastActivityAt = Date.now();
         callback(null, chunk);
     },
     flush(callback) {
         callback(chunkBytes === expectedBytes ? undefined : new Error('Chunk size does not match expected size'));
     }});
-    const releaseWriter = gate.hold();
-    pipeline(req, limiter, writeStream, (err) => {
-      try {
-        uploadSession.chunksWriting.delete(index);
-        // Cleanup must never make an in-flight request appear successful after
-        // its upload session has disappeared (for example after shutdown logic).
-        if (DB.uploads[uploadId] !== uploadSession) {
-            if (!res.destroyed) res.status(404).json({ error: 'Upload session not found' });
-            return;
-        }
+    pipeline(req, limiter, fs.createWriteStream(partPath), (err) => {
         if (err) {
-            try { fs.rmSync(chunkPath, { force: true }); } catch {}
+            release();
             if (!res.destroyed) res.status(400).json({ error: 'Invalid chunk body' });
             return;
         }
-        uploadSession.chunksReceived.push(index);
-        uploadSession.lastActivityAt = Date.now();
-        res.json({ success: true });
-      } finally { releaseWriter(); }
+        req.chunk = { partPath, release };
+        res.once('close', release);
+        if (res.destroyed) return release();
+        next();
     });
+}
+
+app.post('/api/upload/chunk', (req, res) => {
+    const { uploadId, chunkIndex } = req.query;
+    const { session: uploadSession, index, expectedBytes, status, error } = chunkTarget(uploadId, chunkIndex, req.userId);
+    if (!uploadSession) { req.resume(); return res.status(status).json({ error }); }
+    const contentLength = req.get('content-length');
+    if (contentLength && Number(contentLength) !== expectedBytes) {
+        req.resume();
+        return res.status(400).json({ error: 'Chunk size does not match expected size' });
+    }
+    if (uploadSession.chunksReceived.includes(index) || (!req.chunk && uploadSession.chunksWriting.has(index))) {
+        req.resume();
+        return res.status(409).json({ error: 'Chunk already received' });
+    }
+    if (!req.chunk) { req.resume(); return res.status(409).json({ error: 'Chunk was not accepted; retry it' }); }
+    fs.renameSync(req.chunk.partPath, path.join(uploadSession.tempDir, `chunk_${index}`));
+    req.chunk.release();
+    uploadSession.chunksReceived.push(index);
+    uploadSession.lastActivityAt = Date.now();
+    res.json({ success: true });
 });
 
 // 3. Complete Upload
 app.post('/api/upload/complete', async (req, res) => {
-    const { uploadId } = req.body;
-    const session = DB.uploads[uploadId];
+    const { uploadId } = req.body || {};
+    if (typeof uploadId !== 'string') return res.status(400).json({ error: 'uploadId must be text' });
+    const session = lookup(DB.uploads, uploadId);
 
     if (!session) return res.status(404).json({ error: "Session not found" });
     if (session.userId !== req.userId) return res.status(403).json({ error: 'Upload access denied' });
@@ -1228,13 +1604,14 @@ app.post('/api/upload/complete', async (req, res) => {
         if (totalBytes !== session.totalSize || digest.digest('hex') !== session.hash.toLowerCase()) {
             throw new Error('Upload size or checksum mismatch');
         }
-        fs.writeFileSync(finalPath, Buffer.concat(chunks, totalBytes), { flag: 'wx', mode: 0o600 });
-        syncFile(finalPath); syncFile(UPLOAD_DIR);
-        DB.files[fileId] = {
-            id: fileId, hash: session.hash, originalName: session.originalName,
-            size: totalBytes, mimeType: session.mimeType, path: finalPath,
-            createdBy: session.userId, createdAt: Date.now(), expiresAt: Date.now() + FILE_RETENTION_MS
-        };
+        // Store identical content once, after checking the stored copy is intact.
+        const stored = Object.values(DB.files).find(file => sameContent(file, session.hash, totalBytes) &&
+            storedBytesPresent(file) && sha256File(file.path) === session.hash.toLowerCase());
+        if (!stored) {
+            fs.writeFileSync(finalPath, Buffer.concat(chunks, totalBytes), { flag: 'wx', mode: 0o600 });
+            syncFile(finalPath); syncFile(UPLOAD_DIR);
+        }
+        addFileRecord(fileId, session, stored ? stored.path : finalPath);
         gate.defer(() => { try { fs.rmSync(session.tempDir, { recursive: true, force: true }); } catch {} });
         delete DB.uploads[uploadId];
         res.json({ fileId, success: true });
@@ -1257,7 +1634,7 @@ function userCanAccessFile(userId, fileId) {
 // A player URL for one audio/video file, valid for a few minutes.
 app.post('/api/files/:fileId/ticket', (req, res) => {
     const { fileId } = req.params;
-    const file = DB.files[fileId];
+    const file = lookup(DB.files, fileId);
     if (!file) return res.status(404).json({ error: 'File not found' });
     if (!userCanAccessFile(req.userId, fileId)) return res.status(403).json({ error: 'File access denied' });
     if (file.expired || file.missing || Date.now() >= file.expiresAt) return res.status(410).json({ error: 'File unavailable' });
@@ -1269,10 +1646,19 @@ app.post('/api/files/:fileId/ticket', (req, res) => {
     });
 });
 
+// Header values are ASCII: an ASCII fallback, then the real name per RFC 5987.
+function attachmentDisposition(originalName) {
+    // toWellFormed: a lone surrogate would make encodeURIComponent throw.
+    const name = path.basename(String(originalName)).toWellFormed();
+    const fallback = name.replace(/[^\x20-\x7e]|["\\]/gu, '_');
+    const encoded = encodeURIComponent(name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
 // 4. Get File
 app.get('/api/files/:fileId', (req, res) => {
     const { fileId } = req.params;
-    const file = DB.files[fileId];
+    const file = lookup(DB.files, fileId);
 
     if (!file) return res.status(404).json({ error: "File not found" });
 
@@ -1288,9 +1674,14 @@ app.get('/api/files/:fileId', (req, res) => {
         return res.status(410).json({error:'Physical file missing'});
     }
 
+    // Built first: nothing below may throw once the file is marked as downloading.
+    const disposition = attachmentDisposition(file.originalName);
+    if (res.destroyed) return res.end();
     DOWNLOADS_IN_PROGRESS.add(fileId);
     const stream = fs.createReadStream(file.path);
     stream.once('close', () => DOWNLOADS_IN_PROGRESS.delete(fileId));
+    // pipe() leaves the source open when the client goes away.
+    res.once('close', () => stream.destroy());
     stream.once('error', () => {
         DOWNLOADS_IN_PROGRESS.delete(fileId);
         console.error('[FILES] Download stream failed');
@@ -1298,7 +1689,7 @@ app.get('/api/files/:fileId', (req, res) => {
         else res.destroy();
     });
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file.originalName).replace(/["\\\r\n]/g, '_')}"`);
+    res.setHeader('Content-Disposition', disposition);
     stream.pipe(res);
 });
 
@@ -1356,7 +1747,7 @@ io.use((socket, next) => {
     const origin = socket.handshake.headers.origin;
     if (origin && !allowedOrigins.has(origin)) return next(new Error('Origin not allowed'));
     const token = socket.handshake.auth && socket.handshake.auth.token;
-    const session = token && DB.sessions[token];
+    const session = findSession(DB.sessions, token);
     if (!session || session.expiresAt <= Date.now()) return next(new Error('Authentication required'));
     const user = findUserById(session.userId);
     if (!user || sftp.expired(user, ACCOUNT_INACTIVITY_MS)) {
@@ -1372,7 +1763,9 @@ io.use((socket, next) => {
 
 io.on('connection', (socket) => {
     console.log('User connected');
-    const activeSession = DB.sessions[socket.authToken];
+    const activeSession = findSession(DB.sessions, socket.authToken);
+    // Signed out between the handshake and this event.
+    if (!activeSession) return socket.disconnect(true);
     const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, activeSession.expiresAt - Date.now()));
     expiryTimer.unref?.();
     socket.join(`user:${socket.userId}`);
@@ -1382,7 +1775,7 @@ io.on('connection', (socket) => {
     socket.on('message:send', (msg, acknowledge) => {
       gate.run(() => {
         const ack = value => gate.defer(() => { if (typeof acknowledge === 'function') acknowledge(value); });
-        const activeSession = DB.sessions[socket.authToken];
+        const activeSession = findSession(DB.sessions, socket.authToken);
         if (!activeSession || activeSession.expiresAt <= Date.now()) {
             socket.disconnect(true);
             ack({ ok: false, error: 'Session expired' });
@@ -1408,9 +1801,11 @@ io.on('connection', (socket) => {
         if (!['public', 'group', 'private'].includes(msg.targetType)) { ack({ ok: false, error: 'Invalid target type' }); return; }
         if (msg.targetType === 'public' && msg.targetId !== 'public') { ack({ ok: false, error: 'Invalid target' }); return; }
         if (msg.targetType === 'group' && !DB.groups.some(g => g.id === msg.targetId && g.members.includes(socket.userId))) { ack({ ok: false, error: 'Group membership required' }); return; }
-        if (msg.targetType === 'private' && msg.targetId === socket.userId) { ack({ ok: false, error: 'Cannot message yourself' }); return; }
+        // A private chat with oneself is the saved-messages chat: no DM request, relation or limit.
+        const toSelf = msg.targetType === 'private' && msg.targetId === socket.userId;
         if (msg.targetType === 'private' && !findActiveUserById(msg.targetId)) { ack({ ok: false, error: 'Recipient account is unavailable' }); return; }
-        if (msg.fileId && (!DB.files[msg.fileId] || DB.files[msg.fileId].missing || DB.files[msg.fileId].expired || Date.now() >= DB.files[msg.fileId].expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
+        const attached = msg.fileId ? lookup(DB.files, msg.fileId) : null;
+        if (msg.fileId && (!attached || attached.missing || attached.expired || Date.now() >= attached.expiresAt)) { ack({ ok: false, error: 'File expired or unavailable' }); return; }
         const fullMsg = {
             senderId: socket.userId,
             targetId: msg.targetId,
@@ -1426,7 +1821,7 @@ io.on('connection', (socket) => {
 
         let relation;
         let isFirstRequestMessage = false;
-        if (msg.targetType === 'private') {
+        if (msg.targetType === 'private' && !toSelf) {
             const key = relationKey(socket.userId, msg.targetId);
             relation = DB.dmRelations[key];
             if (relation?.status === 'rejected') { ack({ ok: false, error: DM_FAILURE_TEXT, code: 'friend_request_not_accepted' }); return; }
@@ -1457,7 +1852,8 @@ io.on('connection', (socket) => {
 
         if (msg.targetType === 'public') io.emit('message:new', fullMsg);
         else if (msg.targetType === 'group') io.to(`group:${msg.targetId}`).emit('message:new', fullMsg);
-        else if (relation?.status === 'pending' && !isFirstRequestMessage) io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
+        // One emit for a self message, so no tab receives it twice.
+        else if (toSelf || (relation?.status === 'pending' && !isFirstRequestMessage)) io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
         else {
             io.to(`user:${socket.userId}`).emit('message:new', fullMsg);
             io.to(`user:${msg.targetId}`).emit('message:new', fullMsg);

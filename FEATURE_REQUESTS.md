@@ -4,6 +4,134 @@ Add an idea in your own words. You do not need to know how to code or which file
 
 ## Active requests
 
+### Admin page name
+
+Status: **Needs your verification**
+
+- Request: "admin 叫 spichat admin".
+- Behavior: on `/admin` the tab title is `spichat admin`, and the sign-in label and sidebar name say the same; other pages stay `spichat`.
+- Commit `9f629eb`, deployed to the public server 2026-12-31. To verify: open the admin page and check the tab, sign-in screen and sidebar.
+
+### Browser tab name and icon
+
+Status: **Needs your verification**
+
+- Request: screenshot of the tab; "改图标 chat ui 改成 spichat".
+- Behavior: the tab title is `spichat` and the icon is an indigo S-shaped chat bubble on a dark rounded square (the second of six drafts, chosen by the user; redrawn as SVG).
+- Commits `02f2424`, `f995ebe`; deployed to the public server 2026-12-31. To verify: reload the site and look at the tab.
+
+### Message box cut off and top bar lost on phones
+
+Status: **Needs your verification**
+
+- Request: phone screenshots; "第一次打开网页时 chatbox 被 link 盖住一半" (the message box is half covered when the page first opens).
+- Behavior: on first load the message box is fully visible, and the top bar stays on screen after the keyboard opens and closes.
+- Cause: the chat window took the full height under the top bar, so the page was one top bar taller than the screen.
+- Deployed to the public server 2026-12-30 (web files rebuilt, no restart; the served page and assets answer 200). To verify: open the site on the phone, check the whole message box shows, then open and close the keyboard.
+
+### SFTP on the public server, backups by the admin rule
+
+Status: **Needs your verification**
+
+- SFTP over the private network only, on port 2022.
+- One backup copy on the server and one on the Pi, following Admin > Storage & maintenance.
+
+To verify: sign in with an approved account and upload a file; in Storage & maintenance choose the destination and count, then check that a backup appears.
+
+### Move the chat to a public server
+
+- **Status:** Needs your verification.
+- **Request:** Move the chat to the owner's cloud VM and open 443; put every backup on the Pi; log all incoming connections, separately for 22, 80 and 443.
+- **Behavior:** The site is served over HTTPS; port 80 only redirects. `/admin`, `/api/admin` and `/internal` answer `404` publicly. Accounts, messages and files moved with the site. SFTP did not move.
+- **Implementation:** [deploy/vm](deploy/vm/README.md).
+- **Verification (2026-12-30):** HTTPS, the blocked paths, the closed backend port, matching checksums after the move, one certificate renewal dry run and one backup pull were checked. Not tried in a browser; restoring a backup and a server reboot have not been tried.
+- **To verify:** sign in on the public address, send a message and a file, and open the private admin address.
+
+### Fix the sign-in bypass after a rollback
+
+- **Status:** Needs your verification.
+- **Request:** "修复并部署" (fix and deploy the high-severity authentication bypass).
+- **Behavior:** Only the exact token a sign-in returned opens a session, also after a failed or rolled-back request. Files with Chinese or other non-Latin-1 names download with their names. Malformed inputs are refused instead of causing a server error.
+- **Acceptance criteria:**
+  - After a forced rollback, built-in property names get `401` on administrator and user routes and are refused by Socket.IO.
+  - A socket token that is not a string is refused, before and after logout, without a server error.
+  - A Chinese-named file downloads with the same bytes and its name.
+- **Details:** [Security status](docs/SECURITY.md#fixed-sign-in-bypass-after-a-rolled-back-transaction).
+- **Implementation:** `587d1eb`.
+- **Verification (2026-12-30):** On a temporary copy on the Pi, all 25 server test files (133 tests, including real SFTPGo) passed, and the 5 new tests failed on `90faa09`. The UI is unchanged; its tests and build were not run, and no browser check was made.
+- **Activation:** Live on the Pi since 2026-12-30; on the live site, built-in property names sent as administrator tokens get `401`.
+- **To verify after deployment:** sign in again, open `/admin`, and download a file with a Chinese name.
+
+### Saved messages: send to yourself
+
+- **Status:** Needs your verification.
+- **Request:** A user may message themself, as a "saved messages / favourites" chat for notes and files; failed sends should say why.
+- **Behavior:** A private chat with yourself is labelled **Saved messages / 收藏** in the three interface languages. Text and files are sent without a message request or pending limit and only you can read them. A refused send shows its reason under the bubble, and a refused file shows its name.
+- **Acceptance criteria:**
+  - Each message is delivered once to each of your open tabs; history holds only your own notes and survives reload, restart, username change, account restore and backup restore.
+  - The chat is listed under Private after the first message and never under Message requests.
+  - File access, expiry, instant upload and rate limits apply as usual; access between different users is unchanged.
+- **Implementation:** `5483aab`. Contract: [API](docs/API.md#saved-messages).
+- **Verification (2026-12-29):** On a temporary copy on the Pi, every server test file (including real SFTPGo), the UI tests and the UI build passed. Not tried in a browser.
+- **Activation:** Live on the Pi since 2026-12-30.
+- **To verify:** press **+** under Private, enter your own username, send text and a file from two tabs, reload, and switch the interface language.
+
+### Instant upload of files the server already has
+
+- **Status:** Needs your verification.
+- **Request:** "使用 全站有就秒传" (site-wide instant upload when the server already has the file), then "好，做吧".
+- **Behavior:** Sending a file that any account already uploaded, and that is still live, skips the transfer. Each send is its own file with its own name, uploader and seven days; identical content is stored once.
+- **Acceptance criteria:**
+  - A skip needs the same SHA-256 and size as a file that is neither expired nor missing, plus proof of holding the whole file: SHA-256 of a random, single-use, short-lived server nonce followed by the file. A hash or file ID alone never gives access, and the old file's owner or readers prove it too.
+  - A refused, expired or failed proof falls back to an ordinary upload without losing the send. Upload quotas still apply and proofs are rate limited.
+  - An ordinary upload of stored content is also kept once. Bytes are removed only after every record using them has expired.
+  - Accepted by the owner: someone holding a file can tell that the server already has it.
+- **Implementation:** `434e208`. Contract: [API](docs/API.md#instant-upload); limits and risks: [Security](docs/SECURITY.md#instant-upload); storage and rollback: [Architecture](docs/ARCHITECTURE.md#shared-file-content).
+- **Defaults chosen by the agent (change if wrong):** nonce lifetime 2 minutes; 30 proofs per account per 10 minutes, after which files upload normally; after expiry one admin-only archive copy is kept per content and the copy in `uploads/` is deleted, including originals of files that expired before this change; files already stored twice are not merged.
+- **Verification (2026-12-29):** On the Pi at `434e208`, every server test file (including real SFTPGo), the UI tests, the UI build and an upgrade/rollback run passed. Not tried in a browser.
+- **Activation:** Live on the Pi since 2026-12-29.
+- **To verify:** send one file from two accounts: the second send should finish at once, and both should download under their own names.
+
+### SFTP access on request
+
+- **Status:** Needs your verification (deployed 2026-12-29; SFTP not activated; independent re-review says do not activate yet, see [SFTP](docs/SFTP.md#re-review-before-activation-2026-12-29)).
+- **Request:** "和我request 要sftp才会开给他 我后台approve 看给多少gb" (SFTP is opened only for users who ask; the administrator approves and chooses the size).
+- **Behavior / acceptance criteria:** No account has SFTP until the administrator approves it, including existing accounts. A user requests it from the profile panel and sees pending, approved (with size) or declined. In Admin, the administrator sees pending requests, approves with a size in GB (default 5) or declines, can change the size later, and can turn access off. Unapproved accounts cannot sign in over SFTP and get no personal folder. Once approved, the profile panel shows the total size, used space and remaining space (total minus used, never below 0); when usage cannot be measured it shows the total and says used and remaining are unavailable, never zero.
+- **Defaults chosen by the agent (change if wrong):** turning access off keeps the files and ends open connections, and approving again brings the same folder back; account deletion and expiry still delete the files; a declined user can ask again; the administrator can approve without a request; restoring a deleted account keeps its approval with an empty folder; restoring a website backup brings back the approvals saved in it; used space is 0 for a folder that was never created.
+- **Implementation:** `d84c997`, test fix `8091c25`. Behavior and rollback notes: [SFTP](docs/SFTP.md#access-on-request).
+- **Verification:** All server test files (including real SFTPGo), UI tests and the UI build passed on the Pi; see [what ran](docs/SFTP_VERIFICATION.md#access-on-request-2026-12-29). Not yet viewed in a browser.
+
+### Store files by hash
+
+- **Status:** Questions
+- **Request:** "我想文件 用哈希值 存文件" (store files by their hash).
+- **Current behavior:** Chat uploads are saved as `uploads/<fileId><extension>` of the first upload of that content. The SHA-256 is recorded and checked on completion, and identical content is stored once and shared by later records (`434e208`, see [Instant upload](#instant-upload-of-files-the-server-already-has)). Files are not renamed to their hash. SFTP files are stored under the names the user gives them.
+- **ClamAV scanning is still not wired in:** neither ordinary nor instant uploads are scanned.
+- **Questions:**
+  1. Which files: chat uploads, SFTP files, or both?
+  2. What is it for: saving space (identical content stored once), file names on disk that reveal nothing, or checking that files are not damaged?
+- **Owner answer (2026-12-29):** "防毒" (protect against viruses). Hash file names alone do not do this; uploads need scanning.
+- **Owner decision (2026-12-29):** use ClamAV. Installed on the Pi (1.4.6, `clamav-daemon`, limits in `/etc/clamav/clamd.conf`, original in `clamd.conf.orig`); harmless EICAR samples were detected. Uploads are **not** scanned yet. The daemon uses about 1 GB and is stopped for now after the Pi stopped responding while it ran alongside tests; it is still enabled at boot.
+- **Earlier question (answered):** ClamAV scanning on the Pi (needs `sudo` install and about 1 GB or more of memory; 1.9 GiB was available), or a lighter check of each SHA-256 against a list of known malware (catches only exact known files).
+
+### SFTP security fixes
+
+- **Status:** Needs your verification (SFTP is not activated).
+- **Request:** Fix the findings of the SFTP security review.
+- **Implementation:** `ce3b2b1`, `950a81e`, `528ce32`, `3009a7d`.
+- **Still needed before activation:** the real SFTPGo protocol test, an independent re-review and an owner check. Remaining limits are in [SFTP](docs/SFTP.md).
+
+### Edit profile panel
+
+- **Status:** Needs your verification
+- **Request:** Clicking your own name opens a panel to edit your profile: interface language, delete account (warn, type your name), invite, display nickname, avatar image, change password, change username.
+- **Behavior / acceptance criteria:** As in [Product](docs/PRODUCT.md#profile-panel). The name/avatar block at the top left of the chat area opens the panel.
+- **Defaults chosen by the agent (change if wrong):** userId stays the identity across renames; usernames keep registration rules and, for renaming, must be unused (ignoring case) by active and restorable archived accounts and the administrator; renaming and password change need the current password and are rate limited; a password change signs out other sessions; nicknames are 1–32 characters, clearable, without control/bidi characters or `@`/`#`, always shown with the username; avatars are PNG/JPEG/GIF/WebP up to 512 KiB and are deleted with the account. There was no language switch before; English, Traditional and Simplified Chinese were added for the chat and sign-in pages only.
+- **Implementation:** `dca7d08` (server), `d0a6d73` (UI), `0e294f3` (SFTP long-name fix found in review), `ed2f4fb`; local branch `chat-admin`.
+- **Follow-up (owner, 2026-12-29):** Avatars over 512 KB are compressed automatically instead of rejected. Acceptance: any accepted image ends up within the limit; GIF animation is kept where the browser allows, otherwise the first frame is saved and the user is told. Status of this follow-up: **Needs your verification** (try a large photo and a large animated GIF after the UI is rebuilt).
+- **Verification (2026-12-29):** On the Pi at `ed2f4fb`, all server test files passed one at a time (90 tests; the real-SFTPGo test skipped, no binary) and 23 UI tests passed; the UI built. A rollback run started the previous server (`9c0aace`) on data written by this one. In a desktop browser with mocked API responses: panel contents, nickname, avatar resize/upload, language switch, rename with wrong and right password, password form, delete confirmation, Invite, and a 375px layout. Not checked: the panel against the real server in a browser, real phones, or real SFTPGo after a rename.
+- **Activation:** Live on the Pi since 2026-12-29.
+
 ### SFTP large uploads
 
 - **Status:** Needs your verification (SFTP is not activated on the Pi).
@@ -17,7 +145,7 @@ Add an idea in your own words. You do not need to know how to code or which file
 - **Status:** Needs your verification
 - **Request:** "when click invite popup a card user will see the status then i can copy"
 - **Behavior / acceptance criteria:** Invite opens an in-page card, not a browser alert, with the full code, Copy with visible feedback and manual-copy fallback, unused/used/expired status kept current, expiry time and Close/Escape. Outstanding codes can be seen again through Invite; administrators can open any inventory code with **Show**. No new code storage or server exposure.
-- **Implementation:** `1d03fa3`, local branch `chat-admin`.
+- **Implementation:** `1d03fa3`; `c9dbadd` hides the no-slots message when codes are listed (owner report). Local branch `chat-admin`.
 - **Verification (2026-12-29):** UI tests (19) and `authorization.test.js` (7) passed on the Pi and the UI built there. In a desktop browser with mocked API responses: card from Invite, two codes plus the no-slots message, copy success (stubbed clipboard) and failure fallback, used and expired status updates, Escape, and administrator Show with a status change. Not checked: phones, a real system clipboard, or the card against the real server in a browser.
 - **Activation:** Live on the Pi since 2026-12-29.
 

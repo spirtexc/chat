@@ -37,3 +37,65 @@ Not an activation/release or independent security sign-off. Production listeners
 - Physical deletion cannot be guaranteed while the host/supervisor is stopped, storage rejects deletion, or backend authority cannot confirm the current deadline. Access fails closed, known revocations retry, uncertain bytes remain inaccessible. No retention/archive is deliberately created. See [exact semantics/setup](SFTP.md).
 - Files modified outside SFTPGo are unsupported and can invalidate tracked logical usage; capacity is not a physical disk reservation. Service usage not yet sampled is unavailable, not zero.
 - Initial attempt used wrong-architecture upstream x86_64 binary and failed startup; the later real protocol passes use native ARM64. Early startup/template and test-harness failures were fixed and rerun, not counted as passes.
+
+## Hardening after the security review (snapshot 2026-12-29)
+
+Run on the Raspberry Pi (Linux ARM64, Node 24.21.0) in a temporary worktree with temporary data, each `chat-server/*.test.js` file on its own: 100 tests, 99 passed, 0 failed, 1 skipped (the real-SFTPGo protocol test; no binary was supplied, so its updated assertions have **not** run). `sftp-hardening.test.js` uses `fake-sftpgo.js`, not SFTPGo.
+
+Against the previous sources (`33cbf68`) with the new tests, all 5 hardening tests, 3 gateway limit tests and the registry hold test failed.
+
+| Backend-only measurement (median) | 20,000 messages before → after | 50,000 messages before → after |
+| --- | --- | --- |
+| `begin` + `finish` | 406 → 5 ms | 1035 → 4 ms |
+| Idle `tick` | 206 → 3 ms | 513 → 2 ms |
+| One ordinary website request (unchanged) | 204 → 205 ms | 518 → 517 ms |
+
+An SFTP `stat` through the gateway with 50,000 messages took a median of 52 ms.
+
+## One upload at a time (2026-12-29, `448af91`)
+
+Run on the Raspberry Pi (Node 24.21.0, real SFTPGo 2.7.6), from a temporary copy under `/tmp` with temporary data and the live checkout's `node_modules`, one test file at a time. The sources tested are those committed in `448af91`.
+
+| Files | Result |
+| --- | --- |
+| `sftp-quota.test.js` (new, real SFTPGo) | 6 passed (1 test with 5 subtests) |
+| `sftp-gateway.test.js` (fake backend and upstream) | 12 passed |
+| `sftp-hardening.test.js` (`fake-sftpgo.js`) | 6 passed |
+| `sftp.test.js` with real SFTPGo | 11 passed |
+| `sftp-access.test.js` | 6 passed |
+
+Other backend test files, the frontend tests and the build were not run.
+
+Measured through a throwaway stack with a 1,000,000-byte quota, before (`9cc4d7b`) and after:
+
+| Case | Before | After |
+| --- | --- | --- |
+| 12 files of 900,000 bytes, one connection | 12 stored, 10,800,000 bytes | 1 stored, 900,000 |
+| The same over four connections | 10,800,000 bytes | 900,000 |
+| `setstat`/`fsetstat` to 5,000,000 bytes | 5,000,000 on disk | refused |
+| Write at offset 50,000,000 | 50,000,000 logical | refused |
+| Rename of three files while open (600,000 bytes) | SFTPGo counted 0 | refused; counted 600,000 |
+| Delete of a file while open | SFTPGo counted less than stored, later below zero | refused |
+| Services killed mid-upload (200,000 bytes) | partial file not counted | recounted on restart |
+
+With SFTPGo itself, a single upload larger than the quota was refused and left no file, and usage was already updated when the next open followed a `CLOSE`. OpenSSH `sftp` 10.0 and `ssh2` uploads queued for 50 seconds both succeeded. FileZilla and WinSCP were not tested. No independent review of this change has been done, and SFTP is still not activated.
+
+## Access on request (2026-12-29)
+
+Run on the Raspberry Pi (Node 24.21.0) at `d84c997`, in a temporary worktree with temporary data, each file on its own. This first run was **interrupted** when the Pi stopped responding.
+
+| Files | Result |
+| --- | --- |
+| `authorization`, `backup-policy`, `lifecycle`, `media-stream`, `media-tickets`, `message-access`, `operations`, `persistence`, `profile-validation`, `profile`, `rate-limit-server`, `rate-limit`, `realtime`, `security`, `sftp-access`, `sftp-gateway` (`*.test.js`) | 72 tests passed, 0 failed, 0 skipped |
+| `sftp-hardening`, `sftp`, `static-ui`, `storage`, `writer-lock` (`*.test.js`) | **No result** |
+| `chat-ui` tests and `npm run build` | **Not run** |
+
+The files without a result were run later the same day at `6e1af98`, with ClamAV stopped to free memory:
+
+| Files | Result |
+| --- | --- |
+| `sftp-hardening` (6), `static-ui` (1), `storage` (19), `writer-lock` (1), `sftp` with real SFTPGo 2.7.6 (11) | 38 tests passed, 0 failed, 0 skipped |
+| `chat-ui` tests | 27 passed |
+| `npm run build` | Succeeded |
+
+This includes the real-protocol check that turning access off refuses sign-in and keeps the files, and that approving again shows them. The panel and admin page have not been viewed in a browser.

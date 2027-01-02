@@ -1,0 +1,12 @@
+# Records every new connection to 22, 80 and 443. Logging only: nothing is
+# accepted or dropped here. The rate limit keeps a flood from filling the disk.
+table inet chatlog
+delete table inet chatlog
+table inet chatlog {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        iifname != "lo" tcp dport 22 ct state new limit rate 30/second burst 200 packets log prefix "CHATIN22 "
+        iifname != "lo" tcp dport 80 ct state new limit rate 30/second burst 200 packets log prefix "CHATIN80 "
+        iifname != "lo" tcp dport 443 ct state new limit rate 30/second burst 200 packets log prefix "CHATIN443 "
+    }
+}
